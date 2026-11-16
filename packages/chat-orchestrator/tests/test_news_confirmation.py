@@ -54,6 +54,10 @@ def test_natural_approval_after_real_search_proposal(reply):
     ("Non vuoi che cerchi online?", "Sì"),
     ("Vuoi che cerchi online?", "Sì, ma senza notizie"),
     ("Vuoi che cerchi online?", "Sì, non cercare"),
+    ("Vuoi che cerchi online?", "Sì, procedi senza cercare online"),
+    ("Vuoi che cerchi online?", "Sì, procedi ma non cercare notizie"),
+    ("Vuoi che cerchi online?", "Sì, cerca notizie sulla pace, anzi no"),
+    ("Vuoi che cerchi online?", "Sì, cerca notizie sulla pace, annulla la ricerca"),
     ("Posso cercare online notizie sulla pace.", "Sì"),
 ])
 def test_no_search_without_unequivocal_consent(proposal, reply):

@@ -128,7 +128,8 @@ def _news_search_confirmed(state: ChatState) -> bool:
     # Reject search cancellations without treating ordinary query constraints
     # (for example, "senza dettagli cruenti") as a refusal.
     explicitly_declines_search = re.search(
-        r"\b(?:non cercare online|non fare la ricerca|procedi senza notizie)\b",
+        r"\b(?:anzi no|annulla(?: la)? ricerca|non (?:cercare|procedere|fare la ricerca)|"
+        r"procedi senza (?:cercare|fare|notizie)|senza (?:cercare|fare) (?:online|ricerche?))\b",
         reply,
     ) or reply.endswith("senza notizie")
     if explicitly_declines_search:
