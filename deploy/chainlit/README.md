@@ -1,36 +1,55 @@
 # Chainlit native UI — deployment and operations
 
-Additive Compose overlay for the native Prête-à-Porter UI (`packages/prete-chat`).
-The base stack (orchestrator, agents, OpenWebUI and the legacy frontend) is
-not modified. The LibreChat overlay, when enabled separately, is also unaffected.
+Chainlit (`packages/prete-chat`) is the production UI in the default Compose
+stack. `docker compose up -d --build` starts it with its PostgreSQL data layer;
+Caddy routes `chat.prete-a-porter.dev` to `prete-chat:8000`. Direct local access
+uses `http://localhost:3000` (host port 3000, container port 8000).
 
 ```bash
-# Development / evaluation (from the repository root)
-docker compose -f docker-compose.yml -f deploy/chainlit/docker-compose.chainlit.yml up -d --build
+# Production/default stack (from the repository root)
+docker compose up -d --build
 
-# Native UI
-open http://localhost:3003
+# Public URL when DNS and Caddy TLS are configured
+open https://chat.prete-a-porter.dev
 ```
+
+OpenWebUI (`3001`) and the legacy Next.js frontend (`3003`) are local
+development or rollback clients activated with `docker compose --profile dev
+up -d --build`. LibreChat (`3002`) uses that profile plus its overlay:
+
+```bash
+docker compose --profile dev \
+  -f docker-compose.yml \
+  -f deploy/librechat/docker-compose.librechat.yml \
+  up -d --build
+```
+
+These clients keep their own stores; they do not replace the public production
+route or migrate their accounts and history into Chainlit.
 
 | Service | Image | Port | Notes |
 |---|---|---|---|
-| `prete-chat` | built from `packages/prete-chat/Dockerfile` | `127.0.0.1:3003` | Chainlit 2.12.0; imports the chat core in-process |
+| `prete-chat` | built from `packages/prete-chat/Dockerfile` | `127.0.0.1:3000` → container `8000` | Chainlit 2.12.0; imports the chat core in-process |
 | `prete-chat-db` | `postgres:17.6-alpine` (pinned minor) | none | conversation store; internal network only |
 
 ## Environment
 
 | Variable | Where | Purpose |
 |---|---|---|
-| `PRETE_CHAT_DB_PASSWORD` | `.env` | password of the `chainlit` PostgreSQL role; also embedded in the service's `DATABASE_URL` |
-| `CHAINLIT_AUTH_SECRET` | `.env` | signs the session cookie (`openssl rand -hex 32`). Rotating it logs everyone out |
-| `CHAINLIT_URL` | `.env` / overlay | public URL, for cookie and redirect correctness behind Caddy |
-| `DATABASE_URL` | overlay (per service) | `postgresql+asyncpg://chainlit:…@prete-chat-db:5432/chainlit`. The repository `.env` value targets the legacy frontend and is overridden here |
-| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | `.env` | optional Google OAuth Web application credentials; both required together |
-| `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS` | `.env` | explicit comma-separated invited emails; required with Google credentials; compared after trim/lowercase |
+| `PRETE_CHAT_DB_PASSWORD` | ignored `.env` | password of the `chainlit` PostgreSQL role; also embedded in the service's `DATABASE_URL` |
+| `CHAINLIT_AUTH_SECRET` | ignored `.env` | signs the session cookie (`openssl rand -hex 32`). Rotating it logs everyone out |
+| `CHAINLIT_URL` | ignored `.env` | public origin: `https://chat.prete-a-porter.dev` in production, `http://localhost:3000` locally |
+| `DATABASE_URL` | Compose service environment | `postgresql+asyncpg://chainlit:…@prete-chat-db:5432/chainlit` enables persistence and login |
+| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | ignored `.env` | optional Google OAuth Web application credentials; both required together |
+| `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS` | ignored `.env` | required with Google credentials; explicit comma-separated addresses, trimmed and lowercased before exact matching; wildcards are rejected |
 
-Persistence is opt-in in code: only a `postgresql+asyncpg://` URL enables the data
-layer and password authentication. Unsetting it (rollback to the POC) leaves the
-service running without history and without login.
+The default Compose service enables PostgreSQL-backed persistence and login.
+When running the package outside Compose, only a `postgresql+asyncpg://` URL
+enables the data layer; without it, the standalone POC has no history or login.
+
+Chainlit owns new production accounts and conversation history. The legacy
+frontend's SQLite data remains in place; no account or conversation migration
+runs automatically.
 
 ## Users
 
@@ -48,11 +67,11 @@ sessions and serving `GET /user`. Returning raw metadata from the public getter
 would expose the credential verifier through session metadata or `/user`;
 passing it into the session user would also expose it in the JWT.
 
-Create or update an account (stack running, from the repository root):
+Create or update an account (default stack running, from the repository root):
 
 ```bash
-docker compose -f docker-compose.yml -f deploy/chainlit/docker-compose.chainlit.yml \
-  exec prete-chat uv run python scripts/create_user.py --email don@example.com --name "Don Mario"
+docker compose exec prete-chat uv run python scripts/create_user.py \
+  --email don@example.com --name "Don Mario"
 ```
 
 The password is read from the prompt (`getpass`), so it never lands in the shell
@@ -63,8 +82,7 @@ Non-interactive variant — convenient in scripts, but the password stays in the
 shell history and in the process list:
 
 ```bash
-docker compose -f docker-compose.yml -f deploy/chainlit/docker-compose.chainlit.yml \
-  exec prete-chat uv run python scripts/create_user.py \
+docker compose exec prete-chat uv run python scripts/create_user.py \
   --email don@example.com --name "Don Mario" --password 'the-password'
 ```
 
@@ -83,7 +101,7 @@ Semantics:
   `packages/prete-chat/src/prete_chat/auth.py`. An unknown user and a wrong
   password both return `None`, so the login page cannot be used to enumerate
   accounts.
-- Runtime requirements: `DATABASE_URL=postgresql+asyncpg://…` (the overlay sets
+- Runtime requirements: `DATABASE_URL=postgresql+asyncpg://…` (Compose sets
   it) and a non-empty `CHAINLIT_AUTH_SECRET`; without the secret the service
   fails at startup with `ConfigurationError`.
 - The database publishes no port, so provisioning goes through `exec`; running
@@ -92,8 +110,7 @@ Semantics:
 Verification:
 
 ```bash
-docker compose -f docker-compose.yml -f deploy/chainlit/docker-compose.chainlit.yml \
-  exec prete-chat-db psql -U chainlit -d chainlit \
+docker compose exec prete-chat-db psql -U chainlit -d chainlit \
   -c "select identifier, metadata->>'name' as name from users;"
 ```
 
@@ -101,7 +118,8 @@ docker compose -f docker-compose.yml -f deploy/chainlit/docker-compose.chainlit.
 row from `users` cascades through `threads` and from there to `steps`,
 `elements` and `feedbacks` (`ON DELETE CASCADE` in `init.sql`).
 
-Then sign in at <http://localhost:3003> with the email and password.
+Then sign in at <http://localhost:3000> with the email and password, or at the
+production hostname when deployed.
 
 ## Optional Google login
 
@@ -111,19 +129,27 @@ The agents and `/v1` API keep their existing authentication.
 1. Create a Google Cloud OAuth client of type **Web application** and configure
    the consent screen for the intended audience. For testing, configure the
    Google-side test audience as required by your Cloud project.
-2. Register the exact redirect URI `http://localhost:3003/auth/oauth/google/callback`
-   for local use, or `https://<your-host>/auth/oauth/google/callback` for production.
-   Set `CHAINLIT_URL` to the matching origin. Public deployments require HTTPS;
-   HTTP is accepted only for localhost/loopback. Subpath deployment is not supported
-   by this integration.
+2. Register the exact redirect URI `https://chat.prete-a-porter.dev/auth/oauth/google/callback`
+   for production. For local use, register
+   `http://localhost:3000/auth/oauth/google/callback`. Set `CHAINLIT_URL` to the
+   matching origin. Public deployments require HTTPS; HTTP is accepted only for
+   localhost/loopback. Subpath deployment is not supported by this integration.
 3. Set both `OAUTH_GOOGLE_CLIENT_ID` and `OAUTH_GOOGLE_CLIENT_SECRET`, then set
-   `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS=don@example.com,another@example.com` in `.env`.
-   The overlay already loads this file. Credentials, callback URL and invitation
-   list must be configured before starting the service; incomplete setup fails
-   startup. Empty credentials retain password-only operation.
-4. Recreate `prete-chat` with the overlay and sign in with an invited Google
-   account. Check `GET /auth/config` advertises `google` and that the login page
-   offers Google alongside the password form.
+   `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS=don@example.com,another@example.com` in the
+   ignored `.env`. This is an operator-managed allowlist: use exact addresses,
+   with no wildcards or domain matching. Entries are trimmed and lowercased for
+   comparison. The credentials, callback origin, and non-empty allowlist must be
+   configured before starting the service; incomplete OAuth setup fails startup.
+   Leave both credentials empty for password-only operation.
+4. Recreate the default `prete-chat` service and sign in with an invited Google
+   account:
+
+   ```bash
+   docker compose up -d prete-chat
+   ```
+
+   Check `GET /auth/config` advertises `google` and that the login page offers
+   Google alongside the password form.
 5. Verify an uninvited account is rejected. For an existing password account,
    sign in with Google, then with its original password, and reopen its history.
 
@@ -135,10 +161,11 @@ Google subject must match on subsequent Google logins, including after a passwor
 login. Public user responses never include the password hash.
 
 The email invitation list is intentionally explicit: no wildcards, domain suffix
-matching or automatic admission of all Google accounts. Removing an invitation
-blocks future Google logins; it does **not** revoke already issued sessions or
-disable a separately provisioned password. Rotate `CHAINLIT_AUTH_SECRET` if all
-sessions must be invalidated.
+matching or automatic admission of all Google accounts. Only the operator can
+change the list in `.env`. Removing an invitation blocks future Google logins;
+it does **not** revoke already issued sessions or disable a separately
+provisioned password. Rotate `CHAINLIT_AUTH_SECRET` if all sessions must be
+invalidated.
 
 Google Cloud credentials, DNS and public routing are operator configuration.
 Unit tests and PostgreSQL callback tests cannot establish that a real Google
@@ -167,12 +194,10 @@ browser roundtrip or the production proxy is configured correctly.
 
 ```bash
 # Backup
-docker compose -f docker-compose.yml -f deploy/chainlit/docker-compose.chainlit.yml \
-  exec prete-chat-db pg_dump -U chainlit chainlit > chainlit-$(date +%F).sql
+docker compose exec prete-chat-db pg_dump -U chainlit chainlit > chainlit-$(date +%F).sql
 
 # Restore (empty database)
-docker compose -f docker-compose.yml -f deploy/chainlit/docker-compose.chainlit.yml \
-  exec -T prete-chat-db psql -U chainlit -d chainlit < chainlit-2026-09-18.sql
+docker compose exec -T prete-chat-db psql -U chainlit -d chainlit < chainlit-2026-09-18.sql
 ```
 
 Conversation content and feedback live in this database and in any backups;

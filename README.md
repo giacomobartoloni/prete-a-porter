@@ -23,35 +23,29 @@ This project started as a way to force a conversation about architecture instead
 ## Architecture
 
 ```text
-   OpenWebUI (3001)              LibreChat (3002, optional)
-        │                                   │
-        └──────── OpenAI-compatible /v1 ─────┘
-                         │
-                         ▼
-              Chat Orchestrator (8000)
-                         │ A2A JSON-RPC / Basic Auth
-                    ┌────┴────┐
-                    ▼         ▼
-             Liturgy Agent  Homily Agent
-               (8001)         (8002)
-
-   Next.js (3000, transitional)
-             │ WebSocket + JWT
-             ▼
-       Chat Orchestrator
-
-   Chainlit / prete-chat (3003, optional)
+Production (default Compose stack)
+  https://chat.prete-a-porter.dev
+             │ Caddy → prete-chat (host 3000, container 8000)
              │ in-process application seam
              ▼
-   chat_orchestrator.application
+  chat_orchestrator.application
              │ A2A JSON-RPC / Basic Auth
              ▼
        Liturgy / Homily agents
+
+Local development / rollback clients (--profile dev)
+  OpenWebUI :3001 ─┐
+  LibreChat :3002 ─┼─ OpenAI-compatible /v1 ─┐
+  Next.js :3003 ───┘ WebSocket + JWT         ▼
+                                      Chat Orchestrator :8000
 ```
 
-OpenWebUI and the legacy Next.js frontend belong to the base stack. LibreChat
-and the native Chainlit UI are optional overlays. The orchestrator core is
-**stateless**: callers supply conversation history and no checkpointer exists.
+`docker compose up -d --build` starts prete-chat as the production UI. Caddy
+routes `chat.prete-a-porter.dev` to it; direct local access is available at
+`http://localhost:3000`. OpenWebUI, LibreChat, and the legacy Next.js frontend
+are local development or rollback clients with separate data stores. The
+orchestrator core is **stateless**: callers supply conversation history and no
+checkpointer exists.
 
 ## Prerequisites
 
@@ -71,19 +65,17 @@ cp .env.example .env
 # 3. Create the persistent data directory
 mkdir -p data
 
-# 4. Build the Inspector image required by the base Compose file
-git clone https://github.com/a2aproject/a2a-inspector.git ../a2a-inspector
-(cd ../a2a-inspector && docker build -t a2a-inspector .)
-
-# 5. Start the base stack
+# 4. Start the default production stack
 docker compose up -d --build
 
-# 6. Wait until the orchestrator reports healthy
+# 5. Wait until the orchestrator reports healthy
 until curl -sf localhost:8000/health > /dev/null; do sleep 2; done; echo ready
 ```
 
-Then open **http://localhost:3001** (OpenWebUI) or **http://localhost:3000**
-(the Next.js chat). Both are live during the transition; see *Interfaces* below.
+Open **https://chat.prete-a-porter.dev** when the hostname points to this server
+and ports 80/443 are reachable. For direct local access, open
+**http://localhost:3000**. Copy `.env.example` to the ignored `.env`; keep
+runtime credentials there.
 
 ### Required in `.env`
 
@@ -91,17 +83,16 @@ Then open **http://localhost:3001** (OpenWebUI) or **http://localhost:3000**
 |---|---|
 | one of `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_API_KEY` | The agents cannot answer without a model. The factory picks the first one set, in that order. |
 | `OPENAI_BASE_URL`, `OPENAI_MODEL_NAME` | Only when using `OPENAI_API_KEY`, including OpenAI-compatible providers. The model name must exist in that provider's catalogue. |
-| `WS_JWT_SECRET` | WebSocket ticket signing. The orchestrator refuses to start without it. |
-| `AUTH_SECRET` | NextAuth session signing, for the Next.js frontend. |
 | `ORCHESTRATOR_API_KEY` | Bearer key required for `/v1/*`; leaving it unset is a deployment misconfiguration and authenticated requests fail loudly. |
-| `WEBUI_SECRET_KEY` | OpenWebUI session signing. |
 | `A2A_BASIC_AUTH_USERNAME` / `_PASSWORD` | Inter-agent HTTP Basic Auth. |
+| `PRETE_CHAT_DB_PASSWORD` | Password for prete-chat's PostgreSQL database. |
+| `CHAINLIT_AUTH_SECRET` | Signs prete-chat session cookies; generate a random value. |
 
-Generate the required base-stack secrets with:
+Generate secrets for the default stack with:
 
 ```bash
-openssl rand -hex 32   # WS_JWT_SECRET, ORCHESTRATOR_API_KEY, WEBUI_SECRET_KEY
-openssl rand -hex 32   # AUTH_SECRET
+openssl rand -hex 32   # ORCHESTRATOR_API_KEY, CHAINLIT_AUTH_SECRET
+openssl rand -hex 24   # PRETE_CHAT_DB_PASSWORD, A2A_BASIC_AUTH_PASSWORD
 ```
 
 `.env.example` carries safe placeholders for all of them. Note that
@@ -128,56 +119,59 @@ The most common one is a provider-side failure — an expired key, a suspended b
 account, or a model name absent from the catalogue. `GET {OPENAI_BASE_URL}/models`
 with the same key distinguishes them.
 
-### Optional chat shells
+### Local development and rollback clients
 
-Configure the additional environment variables described in each overlay's
-README before starting it. Run these commands from the repository root.
-
-For the native Chainlit UI, see [deployment and account provisioning](deploy/chainlit/README.md):
+The alternatives below are for local development or rollback evaluation. They
+do not replace the production route: Caddy continues to send
+`chat.prete-a-porter.dev` to prete-chat. The `dev` profile starts OpenWebUI on
+3001 and the legacy Next.js frontend on 3003 alongside the default stack.
 
 ```bash
-docker compose \
+docker compose --profile dev up -d --build
+```
+
+For LibreChat, add its `dev` profile overlay:
+
+```bash
+docker compose --profile dev \
   -f docker-compose.yml \
-  -f deploy/chainlit/docker-compose.chainlit.yml \
+  -f deploy/librechat/docker-compose.librechat.yml \
   up -d --build
 ```
 
-Open **http://localhost:3003**.
-
-For the OpenAI-compatible LibreChat shell, see [deployment instructions](deploy/librechat/README.md):
-
-```bash
-docker compose \
-  -f docker-compose.yml \
-  -f deploy/librechat/docker-compose.librechat.yml \
-  up -d
-```
-
-Open **http://localhost:3002**. Each overlay adds its own persistence service.
+OpenWebUI is at **http://localhost:3001**, LibreChat at **http://localhost:3002**,
+and the legacy frontend at **http://localhost:3003**. See the
+[Chainlit operations guide](deploy/chainlit/README.md) and
+[LibreChat deployment guide](deploy/librechat/README.md) for account setup and
+their separate persistence. The native UI remains at `http://localhost:3000`.
 
 ### Stopping
 
 ```bash
 docker compose down          # keep volumes
-docker compose down -v       # also drop OpenWebUI's data and the frontend DB
+docker compose down -v       # deletes Chainlit, OpenWebUI, and frontend data volumes
 ```
+
+Chainlit owns new production accounts and conversation history in PostgreSQL.
+Legacy SQLite data remains in place; startup does not migrate accounts or
+conversations into Chainlit. Back up the Chainlit database before removing its
+volume with `down -v`.
 
 ## Interfaces
 
-Chat shells own their accounts and conversation persistence; the runtime path
-is shared by OpenAI-compatible clients and the native UI.
+Each interface owns its own accounts and conversation persistence. The
+production entry point is prete-chat; the other clients are local development
+or rollback options and do not share or migrate account/history data.
 
 | Interface | Local URL | Runtime path | Persistence / Auth | Deployment |
 |---|---|---|---|---|
-| OpenWebUI | **http://localhost:3001** | `POST /v1/chat/completions` (SSE) | OpenWebUI-owned; runtime bearer key | base stack |
-| Next.js chat | **http://localhost:3000** | `WS /ws/chat/{session_id}` | NextAuth + SQLite; 30 s `ws_ticket` JWT | base stack, transitional |
-| LibreChat | **http://localhost:3002** | `POST /v1/chat/completions` (SSE) | LibreChat + MongoDB; runtime bearer key | optional overlay |
-| Chainlit / prete-chat | **http://localhost:3003** | in-process `chat_orchestrator.application` | Chainlit password auth + PostgreSQL | optional overlay |
+| Chainlit / prete-chat | **https://chat.prete-a-porter.dev** (local: **http://localhost:3000**) | in-process `chat_orchestrator.application` | Chainlit password auth or invited Google login + PostgreSQL | default production stack |
+| OpenWebUI | **http://localhost:3001** | `POST /v1/chat/completions` (SSE) | OpenWebUI-owned; runtime bearer key | `--profile dev` |
+| LibreChat | **http://localhost:3002** | `POST /v1/chat/completions` (SSE) | LibreChat + MongoDB; runtime bearer key | `--profile dev` overlay |
+| Next.js chat | **http://localhost:3003** | `WS /ws/chat/{session_id}` | NextAuth + SQLite; 30 s `ws_ticket` JWT | `--profile dev`, legacy |
 
-OpenWebUI uses **3001** while the legacy Next.js frontend owns 3000.
-When the cutover removes that service, change the `openwebui` ports entry to
-`"127.0.0.1:3000:8080"` in `docker-compose.yml`. Keep the host binding loopback-only;
-public traffic must pass through Caddy.
+All alternative UI ports bind to loopback. Public traffic must pass through
+Caddy; its only production chat route points to prete-chat.
 
 OpenWebUI needs one manual step on first run: create the admin account, then select the
 `prete-a-porter` model. The connection itself is preconfigured.
@@ -186,22 +180,22 @@ OpenWebUI needs one manual step on first run: create the admin account, then sel
 
 | Service | Port | Description | Dockerfile |
 |---|---|---|---|
-| openwebui | 127.0.0.1:3001 → 8080 | OpenWebUI chat UI | `ghcr.io/open-webui/open-webui:v0.11.4` |
-| frontend | 3000 | Next.js 14 chat UI (transitional) | `frontend/Dockerfile` |
+| prete-chat | 127.0.0.1:3000 → 8000 | Production Chainlit UI | `packages/prete-chat/Dockerfile` |
+| prete-chat-db | internal only | Chainlit users and conversation history | `postgres:17.6-alpine` |
+| openwebui | 127.0.0.1:3001 → 8080 | OpenWebUI local client (`dev` profile) | `ghcr.io/open-webui/open-webui:v0.11.4` |
+| frontend | 127.0.0.1:3003 → 3000 | Legacy Next.js client (`dev` profile) | `frontend/Dockerfile` |
 | chat-orchestrator | 8000 | WebSocket + OpenAI-compatible API, A2A coordinator | `packages/chat-orchestrator/Dockerfile` |
 | liturgy-agent | 8001 | Liturgical data retrieval | `packages/liturgy-agent/Dockerfile` |
 | homily-agent | 8002 | Homily generation (RAG) | `packages/homily-agent/Dockerfile` |
 | caddy | 80, 443 | TLS reverse proxy (production) | `caddy:2-alpine` |
-| a2a-inspector | 8080 | A2A debug tool (requires a separate image build) | External |
+| a2a-inspector | 8080 | A2A debug tool (`dev` profile; build separately) | External |
 
 ### Optional overlay services
 
 | Service | Host binding | Description |
 |---|---|---|
-| `librechat` | 127.0.0.1:3002 → 3080 | Optional OpenAI-compatible chat shell |
+| `librechat` | 127.0.0.1:3002 → 3080 | OpenAI-compatible local client (`dev` profile overlay) |
 | `librechat-mongodb` | internal only | LibreChat persistence |
-| `prete-chat` | 127.0.0.1:3003 → 8000 | Native Chainlit UI |
-| `prete-chat-db` | internal only | Chainlit PostgreSQL persistence |
 
 ## Environment Variables
 
@@ -225,8 +219,9 @@ All services expose `GET /health`, except the Next.js frontend, which has no suc
 curl http://localhost:8000/health       # chat-orchestrator
 curl http://localhost:8001/health       # liturgy-agent (exempt from Basic Auth)
 curl http://localhost:8002/health       # homily-agent (exempt from Basic Auth)
-curl http://localhost:3001/health       # openwebui
-curl -o /dev/null -w '%{http_code}\n' http://localhost:3000/api/config   # frontend: 200
+curl http://localhost:3000/health       # prete-chat
+curl http://localhost:3001/health       # openwebui, with --profile dev
+curl -o /dev/null -w '%{http_code}\n' http://localhost:3003/api/config   # legacy frontend: 200
 ```
 
 ## RAG Knowledge Base
