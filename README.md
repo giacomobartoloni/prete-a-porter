@@ -148,14 +148,16 @@ their separate persistence. The native UI remains at `http://localhost:3000`.
 ### Stopping
 
 ```bash
-docker compose down          # keep volumes
-docker compose down -v       # deletes Chainlit, OpenWebUI, and frontend data volumes
+docker compose down          # stop services and retain persistent data
 ```
 
 Chainlit owns new production accounts and conversation history in PostgreSQL.
 Legacy SQLite data remains in place; startup does not migrate accounts or
-conversations into Chainlit. Back up the Chainlit database before removing its
-volume with `down -v`.
+conversations into Chainlit. Plain `docker compose down` retains the Chainlit
+database volume and legacy frontend data. Do not use `docker compose down -v`
+or `docker compose down -v --rmi all` as routine cleanup: they remove named
+persistent volumes, including user data. Back up both stores and make an
+explicit decision to discard their contents before removing any such volume.
 
 ## Interfaces
 
@@ -332,10 +334,12 @@ docker compose up --build
 
 # Stop (keep data)
 docker compose down
-
-# Full cleanup
-docker compose down -v --rmi all
 ```
+
+Full cleanup is intentionally omitted here because `docker compose down -v --rmi all`
+deletes persistent service volumes. Back up the Chainlit database and legacy
+frontend data, and explicitly decide to discard them before removing any
+persistent volume.
 
 ## Architecture Documentation
 
