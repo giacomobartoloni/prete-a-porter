@@ -67,3 +67,5 @@ support/catechismo/
 
 # Chainlit generates .chainlit/translations/ from its bundled catalogues at startup
 packages/prete-chat/.chainlit/translations/
+
+.awl/
