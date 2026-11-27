@@ -3,7 +3,7 @@
 # Additive overlay: OpenWebUI (chat.prete-a-porter.dev) and the legacy Next.js
 # frontend both keep running. Start it with:
 #
-#   docker compose -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d
+#   docker compose --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d
 #
 # LibreChat is pinned to v0.8.7. Do not point it at `latest`; bumping the tag is
 # a reviewed change — re-validate deploy/librechat/librechat.yaml first.
@@ -13,6 +13,7 @@
 
 services:
   librechat:
+    profiles: ["dev"]
     image: librechat/librechat:${LIBRECHAT_IMAGE_TAG:-v0.8.7}
     container_name: librechat
     restart: unless-stopped
@@ -61,6 +62,7 @@ services:
       - preteaporter-network
 
   librechat-mongodb:
+    profiles: ["dev"]
     image: mongo:${LIBRECHAT_MONGO_TAG:-8.0.20}
     container_name: librechat-mongodb
     restart: unless-stopped
