@@ -241,9 +241,7 @@ services:
         condition: service_started
     networks:
       preteaporter-network:
-        # The app makes self-referential requests to its public URL (next-auth middleware
-        # session checks, next-intl rewrites). Resolve that name to Caddy inside the
-        # network so those calls complete instead of leaving the bridge and failing.
+        # Resolve the public chat hostname to this proxy for containers on the network.
         aliases:
           - chat.prete-a-porter.dev
     restart: unless-stopped
@@ -257,8 +255,8 @@ services:
     image: ghcr.io/open-webui/open-webui:v0.13.0
     container_name: openwebui
     ports:
-      # Loopback only: public traffic goes through Caddy. prete-chat owns 3000;
-      # this dev UI remains on 3001 alongside the legacy frontend on 3003.
+      # Loopback-only dev UI. prete-chat owns 3000; OpenWebUI stays on 3001
+      # alongside the legacy frontend on 3003.
       - "127.0.0.1:3001:8080"
     environment:
       - OPENAI_API_BASE_URL=http://chat-orchestrator:8000/v1
