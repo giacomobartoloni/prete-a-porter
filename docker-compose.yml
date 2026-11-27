@@ -187,7 +187,7 @@ services:
     # v0.11.x is the first minor release line that reads DEFAULT_INTERFACE_SETTINGS;
     # v0.10.2 silently ignored it. Pin the latest 0.11 patch (security/access-control
     # fixes in v0.11.4); bumping past 0.11 requires re-checking the keys below.
-    image: ghcr.io/open-webui/open-webui:v0.11.4
+    image: ghcr.io/open-webui/open-webui:v0.13.0
     container_name: openwebui
     ports:
       # Loopback only: public traffic goes through Caddy. Host port 3001 while
