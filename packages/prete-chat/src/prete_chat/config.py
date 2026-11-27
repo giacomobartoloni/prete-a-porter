@@ -58,6 +58,15 @@ def google_allowed_emails() -> set[str]:
     }
 
 
+def rate_limit_exempt_emails() -> set[str]:
+    """Return the normalized emails exempt from this shell's message quota."""
+    return {
+        value.strip().lower()
+        for value in os.getenv("PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS", "").split(",")
+        if value.strip()
+    }
+
+
 def validate() -> None:
     """Fail loudly on a configuration that cannot work at runtime.
 

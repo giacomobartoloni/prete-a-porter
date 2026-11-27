@@ -41,6 +41,7 @@ open http://localhost:3003
 | `CHAT_REQUEST_TIMEOUT_SECONDS` | same wall-clock bound as `/v1` (default 180) |
 | `RATE_LIMIT_MESSAGES_PER_HOUR` / `_PER_DAY` | per-user quota, same defaults as `/v1` (5 / 20) |
 | `RATE_LIMIT_DB_PATH` | this container's own SQLite file; never shared with the orchestrator |
+| `PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS` | optional comma-separated exact email allowlist for this shell; empty by default and does not affect other shells |
 | `DATABASE_URL` | `postgresql+asyncpg://…` enables persistence **and** login; anything else keeps POC mode (no history, no auth) |
 | `CHAINLIT_AUTH_SECRET` | signs the session cookie; required with persistence (`openssl rand -hex 32`) |
 | `CHAINLIT_URL` | public URL of the native UI (cookies, redirects) |
