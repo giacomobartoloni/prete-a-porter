@@ -44,18 +44,18 @@ without a config-validation error before merging. Do not run `latest`.
    openssl rand -hex 16   # LIBRECHAT_CREDS_IV
    ```
 
-2. Start the `dev` profile with the LibreChat overlay:
+2. With the default production stack running, start LibreChat from its `dev`
+   profile overlay:
 
    ```bash
    docker compose --profile dev \
      -f docker-compose.yml \
      -f deploy/librechat/docker-compose.librechat.yml \
-     up -d --build
+     up -d --build librechat
    ```
 
-   This starts the default production stack plus the local development clients.
-   OpenWebUI is available at `http://localhost:3001`, the legacy Next.js client
-   at `http://localhost:3003`, and LibreChat at `http://localhost:3002`.
+   This adds LibreChat and its MongoDB dependency to the running default stack.
+   The chat orchestrator dependency is supplied by that stack.
 
 3. Open `http://localhost:3002`, register the first account (it becomes the
    admin), and send *"Quali sono le letture di domenica prossima?"*.

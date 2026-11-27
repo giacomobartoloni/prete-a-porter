@@ -121,14 +121,18 @@ with the same key distinguishes them.
 
 ### Local development and rollback clients
 
-The alternatives below are for local development or rollback evaluation. They
-do not replace the production route: Caddy continues to send
-`chat.prete-a-porter.dev` to prete-chat. The `dev` profile starts OpenWebUI on
-3001 and the legacy Next.js frontend on 3003 alongside the default stack.
+The alternatives below are for local development or rollback evaluation. With
+the default production stack running, Caddy continues to route
+`chat.prete-a-porter.dev` to prete-chat.
+
+For OpenWebUI (`3001`) and the legacy Next.js frontend (`3003`), run:
 
 ```bash
-docker compose --profile dev up -d --build
+docker compose --profile dev up -d --build frontend openwebui
 ```
+
+This starts these two local clients and their dependencies. A2A Inspector has a
+separate image build and start command in the section below.
 
 For LibreChat, add its `dev` profile overlay:
 
@@ -136,8 +140,10 @@ For LibreChat, add its `dev` profile overlay:
 docker compose --profile dev \
   -f docker-compose.yml \
   -f deploy/librechat/docker-compose.librechat.yml \
-  up -d --build
+  up -d --build librechat
 ```
+
+With the default stack running, this adds LibreChat and its MongoDB dependency.
 
 OpenWebUI is at **http://localhost:3001**, LibreChat at **http://localhost:3002**,
 and the legacy frontend at **http://localhost:3003**. See the
@@ -278,15 +284,16 @@ curl -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" -X POST http://local
 
 ## A2A Inspector
 
-A web-based debug tool for A2A agents. The Quick Start builds its required local
-image because the base Compose file includes this service without a build
-instruction. If you skipped that preparation, build and run it from the
-[upstream repo](https://github.com/a2aproject/a2a-inspector), starting at the repository root:
+A web-based debug tool for A2A agents in the `dev` profile. Its Compose
+service has no build instruction, so build its image separately before starting
+it. With the default stack running, use the
+[upstream repo](https://github.com/a2aproject/a2a-inspector) from the repository
+root:
 
 ```bash
 git clone https://github.com/a2aproject/a2a-inspector.git ../a2a-inspector
 (cd ../a2a-inspector && docker build -t a2a-inspector .)
-docker compose up -d a2a-inspector
+docker compose --profile dev up -d a2a-inspector
 ```
 
 Access at **http://localhost:8080**, then enter an agent URL

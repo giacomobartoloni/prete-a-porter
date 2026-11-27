@@ -635,9 +635,10 @@ production UI. Its host port is `3001`.
 
 ### LibreChat
 
-LibreChat is a local development or rollback client on host port `3002`. Start
-it with the `dev` profile and its overlay:
-`docker compose --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d`.
+LibreChat is a local development or rollback client on host port `3002`. With
+the default production stack already running, start it with the `dev` profile
+and target its service:
+`docker compose --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d librechat`.
 The public Caddy route remains on prete-chat. Deployment details and the pinned
 version live in [`deploy/librechat/README.md`](deploy/librechat/README.md).
 
@@ -880,10 +881,11 @@ Google login setup and linking semantics live in `deploy/chainlit/README.md`
 login paths; private password hashes stay server-side and the stored Google
 subject survives password logins.
 
-**Local development / rollback clients**: run OpenWebUI and the legacy frontend
-with `docker compose --profile dev up -d --build` (ports 3001 and 3003). Add
-LibreChat at port 3002 with the `dev` profile and its overlay. These clients
-keep separate accounts and history; they do not migrate data into Chainlit.
+**Local development / rollback clients**: with the default stack running, start
+OpenWebUI and the legacy frontend with `docker compose --profile dev up -d --build frontend openwebui`
+(ports 3001 and 3003). Add LibreChat at port 3002 with the `dev` profile and
+its overlay. These clients keep separate accounts and history; they do not
+migrate data into Chainlit.
 
 **Rules**: do not route OpenAI clients through Chainlit, and never import
 Chainlit from the core — `application.py` is the shared execution path. Public

@@ -14,14 +14,21 @@ open https://chat.prete-a-porter.dev
 ```
 
 OpenWebUI (`3001`) and the legacy Next.js frontend (`3003`) are local
-development or rollback clients activated with `docker compose --profile dev
-up -d --build`. LibreChat (`3002`) uses that profile plus its overlay:
+development or rollback clients. With the default stack running, start those
+two clients and their dependencies with:
+
+```bash
+docker compose --profile dev up -d --build frontend openwebui
+```
+
+LibreChat (`3002`) uses that profile plus its overlay. With the default stack
+running, start LibreChat and its dependencies with:
 
 ```bash
 docker compose --profile dev \
   -f docker-compose.yml \
   -f deploy/librechat/docker-compose.librechat.yml \
-  up -d --build
+  up -d --build librechat
 ```
 
 These clients keep their own stores; they do not replace the public production

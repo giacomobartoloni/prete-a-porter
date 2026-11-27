@@ -36,8 +36,9 @@ open http://localhost:3000
 ```
 
 OpenWebUI, the legacy Next.js frontend, and LibreChat are local development or
-rollback clients. The first two use `docker compose --profile dev up -d --build`
-(ports 3001 and 3003); LibreChat also needs the overlay command in
+rollback clients. With the default stack running, start the first two and their
+dependencies with `docker compose --profile dev up -d --build frontend openwebui`
+(ports 3001 and 3003). LibreChat also needs the overlay command in
 [`deploy/librechat/README.md`](../../deploy/librechat/README.md). Caddy's public
 route continues to target prete-chat.
 
