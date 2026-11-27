@@ -224,11 +224,10 @@ services:
     volumes:
       - frontend-db:/app/data
 
-  # Caddy - Reverse proxy with automatic TLS (Let's Encrypt)
-  # Dev profile: the current routes target the legacy frontend and OpenWebUI.
+  # Caddy - Default reverse proxy with automatic TLS (Let's Encrypt)
+  # Routes are defined in Caddyfile.
   # Ports 80/443 must be open in the Hetzner cloud firewall
   caddy:
-    profiles: ["dev"]
     image: caddy:2-alpine
     ports:
       - "80:80"
@@ -238,9 +237,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - frontend
-      - chat-orchestrator
-      - openwebui
+      prete-chat:
+        condition: service_started
     networks:
       preteaporter-network:
         # The app makes self-referential requests to its public URL (next-auth middleware
