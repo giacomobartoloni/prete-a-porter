@@ -132,7 +132,7 @@
             "title": "Impostazioni",
             "customize": "Personalizza le impostazioni della tua chat qui"
         },
-        "watermark": "Gli LLM possono generare informazioni corrette, ma la verità non è il loro obiettivo. Verifica sempre le informazioni importanti."
+        "watermark": "Gli LLM generano testo senza nessun vincolo di verità. Verifica le informazioni importanti."
     },
     "threadHistory": {
         "sidebar": {
