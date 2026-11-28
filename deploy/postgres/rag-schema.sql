@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS active_release (
 );
 -- Writer may append fresh data only. All writes serialize with publication.
 CREATE OR REPLACE FUNCTION guard_stage_insert() RETURNS trigger
-LANGUAGE plpgsql SET search_path = pg_catalog, rag AS $
+LANGUAGE plpgsql SET search_path = pg_catalog, rag AS $body$
 BEGIN
     PERFORM pg_advisory_xact_lock(81724001);
     IF TG_TABLE_NAME = 'chunks' THEN
@@ -66,7 +66,7 @@ BEGIN
         END IF;
     END IF;
     RETURN NEW;
-END $;
+END $body$;
 DROP TRIGGER IF EXISTS guard_stage ON chunks;
 CREATE TRIGGER guard_stage BEFORE INSERT ON chunks FOR EACH ROW EXECUTE FUNCTION guard_stage_insert();
 DROP TRIGGER IF EXISTS guard_stage ON embeddings;
@@ -75,13 +75,13 @@ DROP TRIGGER IF EXISTS guard_stage ON releases;
 CREATE TRIGGER guard_stage BEFORE INSERT ON releases FOR EACH ROW EXECUTE FUNCTION guard_stage_insert();
 
 CREATE OR REPLACE FUNCTION publish_release(target text, expected_count bigint) RETURNS void
-LANGUAGE plpgsql SET search_path = pg_catalog, rag AS $
+LANGUAGE plpgsql SET search_path = pg_catalog, rag AS $body$
 DECLARE
     corpus text;
 BEGIN
     PERFORM pg_advisory_xact_lock(81724001);
     SELECT corpus_id INTO STRICT corpus FROM releases WHERE id = target;
-    IF expected_count <= 0
+    IF expected_count IS NULL OR expected_count <= 0
        OR (SELECT count(*) FROM chunks WHERE corpus_id = corpus) <> expected_count
        OR (SELECT count(*) FROM embeddings WHERE release_id = target) <> expected_count THEN
         RAISE EXCEPTION 'Incomplete release';
@@ -89,7 +89,7 @@ BEGIN
     UPDATE releases SET validated = true WHERE id = target;
     INSERT INTO active_release(singleton, release_id) VALUES (true, target)
     ON CONFLICT (singleton) DO UPDATE SET release_id = EXCLUDED.release_id;
-END $;
+END $body$;
 REVOKE ALL ON FUNCTION publish_release(text, bigint) FROM PUBLIC;
 GRANT SELECT, INSERT ON corpora, chunks, embedding_profiles, releases, embeddings TO rag_writer;
 -- Publication is restricted to the owner/admin; writer cannot update or delete.
