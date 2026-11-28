@@ -72,3 +72,24 @@ class PostgresStore:
                               score=float(score), metadata=metadata, chunk_id=chunk_id)
             for content, metadata, score, chunk_id in rows if math.isfinite(score)
         ]
+
+    def lexical(self, release: Release, query: str, top_k: int) -> list[RetrievedDocument]:
+        if not 1 <= top_k <= 100:
+            raise ValueError("Invalid retrieval bounds")
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("""
+                WITH q AS (SELECT websearch_to_tsquery('italian', %s) AS terms)
+                SELECT c.content, c.metadata,
+                       ts_rank_cd(to_tsvector('italian', c.content), q.terms) AS score,
+                       c.chunk_id
+                FROM rag.chunks c JOIN rag.releases r ON r.corpus_id = c.corpus_id
+                CROSS JOIN q
+                WHERE r.id = %s AND r.profile_id = %s AND r.validated
+                  AND to_tsvector('italian', c.content) @@ q.terms
+                ORDER BY score DESC, c.chunk_id COLLATE "C"
+                LIMIT %s
+            """, (query, release.id, release.profile_id, top_k))
+            rows = cur.fetchall()
+        return [RetrievedDocument(content=content, source=metadata.get("source", "unknown"),
+                                  score=float(score), metadata=metadata, chunk_id=chunk_id)
+                for content, metadata, score, chunk_id in rows]
