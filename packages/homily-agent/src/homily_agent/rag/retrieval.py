@@ -8,6 +8,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .embeddings import Encoder, LegacyMiniLMEncoder
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -55,7 +57,8 @@ class RetrievalService:
         persist_directory: str = "data/chroma_db",
         collection_name: str = "corpus",
         top_k: int | None = None,
-        min_similarity: float | None = None
+        min_similarity: float | None = None,
+        encoder: Encoder | None = None,
     ):
         """
         Initialize the retrieval service.
@@ -76,6 +79,7 @@ class RetrievalService:
         if not math.isfinite(self.min_similarity) or not -1 <= self.min_similarity <= 1:
             raise ValueError("RAG_MIN_SIMILARITY must be between -1 and 1")
 
+        self.encoder = encoder
         self.client = None
         self.collection = None
 
@@ -95,11 +99,16 @@ class RetrievalService:
             )
 
         if self.collection is None:
-            ef = ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"]) if ONNXMiniLM_L6_V2 is not None else None
+            if self.encoder is None:
+                if ONNXMiniLM_L6_V2 is None:
+                    raise ImportError("Chroma ONNX MiniLM is required")
+                self.encoder = LegacyMiniLMEncoder(
+                    ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"])
+                )
             self.collection = self.client.get_or_create_collection(
                 self.collection_name,
                 metadata={"hnsw:space": "cosine"},
-                embedding_function=ef,
+                embedding_function=None,
             )
 
     def add_documents(
@@ -125,6 +134,7 @@ class RetrievalService:
             return
         self.collection.upsert(
             documents=documents,
+            embeddings=self.encoder.encode_passages(documents),
             ids=ids,
             metadatas=metadatas
         )
@@ -143,7 +153,7 @@ class RetrievalService:
         self._ensure_initialized()
 
         results = self.collection.query(
-            query_texts=[query],
+            query_embeddings=[self.encoder.encode_query(query)],
             n_results=self.top_k
         )
 
