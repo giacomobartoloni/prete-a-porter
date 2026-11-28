@@ -6,7 +6,7 @@ on:
       - 'packages/homily-agent/uv.lock'
       - '.github/workflows/rag-lock-verification.yml'
 permissions:
-  contents: read
+  contents: write
 jobs:
   lock:
     runs-on: ubuntu-latest
@@ -16,6 +16,8 @@ jobs:
         working-directory: packages/homily-agent
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
@@ -28,6 +30,13 @@ jobs:
           uv run --frozen --extra postgres python -c "import psycopg, psycopg_pool, transformers, onnxruntime"
       - name: Run RAG unit tests
         run: uv run --frozen --extra postgres --extra dev pytest tests/rag
+      - name: Commit verified lock
+        if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/pgvector-storage'
+        run: |
+          git add uv.lock
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Lock verified PostgreSQL runtime dependencies'
+          git push origin HEAD:refs/heads/feat/pgvector-storage
       - uses: actions/upload-artifact@v4
         if: always()
         with:
