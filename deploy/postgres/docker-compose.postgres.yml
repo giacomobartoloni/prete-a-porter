@@ -10,6 +10,7 @@ services:
       POSTGRES_PASSWORD: ${SHARED_POSTGRES_ADMIN_PASSWORD:-}
     volumes:
       - shared-postgres-data:/var/lib/postgresql/data
+      - ./deploy/postgres/rag-schema.sql:/bootstrap/postgres/rag-schema.sql:ro
       - ./deploy/postgres/bootstrap.sql:/bootstrap/postgres/bootstrap.sql:ro
       - ./deploy/chainlit/init.sql:/bootstrap/chainlit/init.sql:ro
     networks:
