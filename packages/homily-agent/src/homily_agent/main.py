@@ -76,6 +76,7 @@ class HomilyAgentHandler:
                     PostgresStore(self._pool.connection), encoder, profile,
                     top_k=int(os.getenv("RAG_TOP_K", "5")),
                     min_similarity=float(os.getenv("RAG_MIN_SIMILARITY", "-1")),
+                    hybrid=os.getenv("RAG_HYBRID", "false") == "true",
                 )
             elif backend == "chroma":
                 self.retrieval_service = RetrievalService()
