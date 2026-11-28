@@ -3,7 +3,10 @@ Embedding service for generating text embeddings using sentence-transformers.
 """
 
 import os
-from typing import Any, Optional
+from collections.abc import Callable
+from threading import Lock
+from typing import Any, Protocol
+import math
 import logging
 
 logger = logging.getLogger(__name__)
@@ -89,3 +92,39 @@ class EmbeddingService:
         """
         self._ensure_model_loaded()
         return self.model.get_sentence_embedding_dimension()
+
+class Encoder(Protocol):
+    """Explicit query and passage encoding boundary."""
+
+    def encode_query(self, text: str) -> list[float]: ...
+    def encode_passages(self, texts: list[str]) -> list[list[float]]: ...
+
+
+class LegacyMiniLMEncoder:
+    """Preserve Chroma's original CPU ONNX preprocessing and vector values."""
+
+    def __init__(self, embedding_function: Callable, dimensions: int = 384):
+        self._embedding_function = embedding_function
+        self._dimensions = dimensions
+        self._lock = Lock()
+
+    def encode_passages(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        with self._lock:
+            rows = self._embedding_function(texts)
+        if len(rows) != len(texts):
+            raise ValueError("Unexpected embedding batch size")
+        result = []
+        for row in rows:
+            vector = [float(value) for value in row]
+            if len(vector) != self._dimensions or not all(math.isfinite(v) for v in vector):
+                raise ValueError("Invalid embedding vector")
+            norm = math.hypot(*vector)
+            if not math.isfinite(norm) or norm == 0:
+                raise ValueError("Invalid embedding norm")
+            result.append(vector)
+        return result
+
+    def encode_query(self, text: str) -> list[float]:
+        return self.encode_passages([text])[0]
