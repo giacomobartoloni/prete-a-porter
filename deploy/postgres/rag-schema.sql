@@ -47,7 +47,52 @@ CREATE TABLE IF NOT EXISTS active_release (
     validated boolean NOT NULL DEFAULT true CHECK (validated),
     FOREIGN KEY (release_id, validated) REFERENCES releases(id, validated)
 );
--- Runtime is read-only. Publication and staging permissions are intentionally
--- withheld until the validated-release immutability mechanism is implemented.
+-- Writer may append fresh data only. All writes serialize with publication.
+CREATE OR REPLACE FUNCTION guard_stage_insert() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, rag AS $
+BEGIN
+    PERFORM pg_advisory_xact_lock(81724001);
+    IF TG_TABLE_NAME = 'chunks' THEN
+        IF EXISTS (SELECT 1 FROM releases WHERE corpus_id = NEW.corpus_id AND validated) THEN
+            RAISE EXCEPTION 'Published corpus is immutable';
+        END IF;
+    ELSIF TG_TABLE_NAME = 'embeddings' THEN
+        IF EXISTS (SELECT 1 FROM releases WHERE id = NEW.release_id AND validated) THEN
+            RAISE EXCEPTION 'Published release is immutable';
+        END IF;
+    ELSIF TG_TABLE_NAME = 'releases' THEN
+        IF NEW.validated THEN
+            RAISE EXCEPTION 'New release must be staged';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $;
+DROP TRIGGER IF EXISTS guard_stage ON chunks;
+CREATE TRIGGER guard_stage BEFORE INSERT ON chunks FOR EACH ROW EXECUTE FUNCTION guard_stage_insert();
+DROP TRIGGER IF EXISTS guard_stage ON embeddings;
+CREATE TRIGGER guard_stage BEFORE INSERT ON embeddings FOR EACH ROW EXECUTE FUNCTION guard_stage_insert();
+DROP TRIGGER IF EXISTS guard_stage ON releases;
+CREATE TRIGGER guard_stage BEFORE INSERT ON releases FOR EACH ROW EXECUTE FUNCTION guard_stage_insert();
+
+CREATE OR REPLACE FUNCTION publish_release(target text, expected_count bigint) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, rag AS $
+DECLARE
+    corpus text;
+BEGIN
+    PERFORM pg_advisory_xact_lock(81724001);
+    SELECT corpus_id INTO STRICT corpus FROM releases WHERE id = target;
+    IF expected_count <= 0
+       OR (SELECT count(*) FROM chunks WHERE corpus_id = corpus) <> expected_count
+       OR (SELECT count(*) FROM embeddings WHERE release_id = target) <> expected_count THEN
+        RAISE EXCEPTION 'Incomplete release';
+    END IF;
+    UPDATE releases SET validated = true WHERE id = target;
+    INSERT INTO active_release(singleton, release_id) VALUES (true, target)
+    ON CONFLICT (singleton) DO UPDATE SET release_id = EXCLUDED.release_id;
+END $;
+REVOKE ALL ON FUNCTION publish_release(text, bigint) FROM PUBLIC;
+GRANT SELECT, INSERT ON corpora, chunks, embedding_profiles, releases, embeddings TO rag_writer;
+-- Publication is restricted to the owner/admin; writer cannot update or delete.
+
 GRANT SELECT ON corpora, chunks, embedding_profiles, releases, embeddings, active_release TO rag_reader;
 COMMIT;
