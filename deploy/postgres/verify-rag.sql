@@ -25,6 +25,21 @@ BEGIN
     END IF;
 END $body$;
 RESET ROLE;
+SET LOCAL ROLE rag_reader;
+DO $body$
+DECLARE
+    distance double precision;
+BEGIN
+    WITH selected AS MATERIALIZED (
+        SELECT embedding FROM rag.embeddings WHERE release_id = 'two'
+    )
+    SELECT embedding OPERATOR(extensions.<=>) '[1,0]'::extensions.vector
+    INTO STRICT distance FROM selected;
+    IF distance IS DISTINCT FROM 0.0 THEN
+        RAISE EXCEPTION 'Unexpected cosine distance: %', distance;
+    END IF;
+END $body$;
+RESET ROLE;
 SET LOCAL ROLE rag_writer;
 DO $body$
 BEGIN
