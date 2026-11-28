@@ -48,8 +48,19 @@ class PostgresWriter:
         manifest = hashlib.sha256(canonical_json(sorted(records)).encode()).hexdigest()
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(81724001)")
-            cur.execute("INSERT INTO rag.corpora VALUES (%s, %s)", (corpus_id, manifest))
-            cur.executemany("INSERT INTO rag.chunks VALUES (%s, %s, %s, %s::jsonb)", records)
+            cur.execute("SELECT manifest_sha256 FROM rag.corpora WHERE id = %s", (corpus_id,))
+            existing = cur.fetchone()
+            if existing is None:
+                cur.execute("INSERT INTO rag.corpora VALUES (%s, %s)", (corpus_id, manifest))
+                cur.executemany("INSERT INTO rag.chunks VALUES (%s, %s, %s, %s::jsonb)", records)
+            else:
+                if existing[0] != manifest:
+                    raise ValueError("Corpus manifest mismatch")
+                cur.execute("SELECT chunk_id, content, metadata FROM rag.chunks WHERE corpus_id = %s", (corpus_id,))
+                actual = sorted((corpus_id, cid, content, canonical_json(metadata))
+                                for cid, content, metadata in cur.fetchall())
+                if actual != sorted(records):
+                    raise ValueError("Stored corpus differs from manifest")
             cur.execute("""
                 INSERT INTO rag.embedding_profiles(fingerprint, dimensions, config)
                 VALUES (%s, %s, %s::jsonb) ON CONFLICT (fingerprint) DO NOTHING
