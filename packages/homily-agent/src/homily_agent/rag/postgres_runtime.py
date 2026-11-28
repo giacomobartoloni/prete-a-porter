@@ -2,7 +2,6 @@
 import hashlib
 import json
 import math
-from collections.abc import Callable
 from typing import Any, Protocol
 
 from .postgres_store import PostgresStore
@@ -40,7 +39,7 @@ class PostgresRetrieval:
         return self.store.search(release, self.profile_id, vector, self.top_k, self.min_similarity)
 
 
-def connection_factory(dsn: str) -> Callable[[], Any]:
+def create_connection_pool(dsn: str) -> Any:
     """Optional psycopg pool, created explicitly by deployment code."""
     if not dsn:
         raise ValueError("Missing RAG database DSN")
