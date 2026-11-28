@@ -15,7 +15,7 @@ class QueryEncoder(Protocol):
 class PostgresRetrieval:
     def __init__(
         self, store: PostgresStore, encoder: QueryEncoder, profile: dict[str, Any],
-        top_k: int = 5, min_similarity: float = -1.0,
+        top_k: int = 5, min_similarity: float = -1.0, hybrid: bool = False,
     ):
         if not 1 <= top_k <= 100 or not math.isfinite(min_similarity) or not -1 <= min_similarity <= 1:
             raise ValueError("Invalid retrieval bounds")
@@ -29,6 +29,7 @@ class PostgresRetrieval:
         self.encoder = encoder
         self.top_k = top_k
         self.min_similarity = min_similarity
+        self.hybrid = hybrid
 
     def retrieve(self, query: str) -> list[RetrievedDocument]:
         release = self.store.active_release()
@@ -36,7 +37,14 @@ class PostgresRetrieval:
             raise ValueError("Active release incompatible with configured encoder")
         # No database connection is retained during CPU encoding.
         vector = self.encoder.encode_query(query)
-        return self.store.search(release, self.profile_id, vector, self.top_k, self.min_similarity)
+        if not self.hybrid:
+            return self.store.search(release, self.profile_id, vector, self.top_k, self.min_similarity)
+        from .hybrid import fuse
+
+        limit = max(20, self.top_k)
+        dense = self.store.search(release, self.profile_id, vector, limit, self.min_similarity)
+        lexical = self.store.lexical(release, query, limit)
+        return fuse([dense, lexical], self.top_k)
 
 
 def create_connection_pool(dsn: str) -> Any:
