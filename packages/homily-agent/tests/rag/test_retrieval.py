@@ -74,3 +74,20 @@ def test_invalid_chunk_windows_fail_instead_of_hanging(size, overlap):
 def test_chunking_does_not_emit_redundant_tail():
     assert retrieval._chunk_text("abcdef", 6, 2) == ["abcdef"]
     assert retrieval._chunk_text("abcdefghijk", 6, 2) == ["abcdef", "efghij", "ijk"]
+
+
+def test_retrieval_preserves_chunk_identity(service):
+    service.add_documents(["source text"], ["canonical-id"])
+    assert service.retrieve("source text")[0].chunk_id == "canonical-id"
+
+
+@pytest.mark.parametrize("top_k", [0, -1, 101])
+def test_invalid_top_k(top_k):
+    with pytest.raises(ValueError):
+        retrieval.RetrievalService(top_k=top_k)
+
+
+@pytest.mark.parametrize("threshold", [-2, 2, float("nan"), float("inf")])
+def test_invalid_similarity(threshold):
+    with pytest.raises(ValueError):
+        retrieval.RetrievalService(min_similarity=threshold)
