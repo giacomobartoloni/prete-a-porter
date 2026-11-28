@@ -5,6 +5,8 @@ Provides A2A protocol server for homily generation.
 """
 
 import asyncio
+import json
+from threading import Lock
 import sys
 import argparse
 import logging
@@ -43,9 +45,15 @@ class HomilyAgentHandler:
         """Initialize the handler."""
         self.retrieval_service: Optional["RetrievalService"] = None
         self.graph = None
+        self._init_lock = Lock()
+        self._pool = None
 
     def _ensure_initialized(self) -> None:
         """Lazy initialization of services."""
+        with self._init_lock:
+            self._initialize_locked()
+
+    def _initialize_locked(self) -> None:
         if self.graph is None:
             # Lazy imports to avoid heavy dependencies at startup
             from .state import HomilyAgentState, LiturgicalReading, UserPreferences
@@ -53,11 +61,26 @@ class HomilyAgentHandler:
             from .generator import HomilyGenerator
             from .rag import RetrievalService, load_theological_corpus
 
-            try:
-                self.retrieval_service = None if os.getenv("TEST_MODE") == "true" else load_theological_corpus()
-            except Exception as e:
-                logger.warning(f"Could not load theological corpus: {e}")
+            backend = os.getenv("RAG_BACKEND", "chroma")
+            if os.getenv("TEST_MODE") == "true":
+                self.retrieval_service = None
+            elif backend == "postgres":
+                from .rag.local_encoder import LocalEncoder
+                from .rag.postgres_runtime import PostgresRetrieval, create_connection_pool
+                from .rag.postgres_store import PostgresStore
+
+                profile = json.loads(Path(os.environ["RAG_PROFILE_PATH"]).read_text())
+                encoder = LocalEncoder(Path(os.environ["RAG_MODEL_DIR"]), profile)
+                self._pool = create_connection_pool(os.environ["RAG_DATABASE_URL"])
+                self.retrieval_service = PostgresRetrieval(
+                    PostgresStore(self._pool.connection), encoder, profile,
+                    top_k=int(os.getenv("RAG_TOP_K", "5")),
+                    min_similarity=float(os.getenv("RAG_MIN_SIMILARITY", "-1")),
+                )
+            elif backend == "chroma":
                 self.retrieval_service = RetrievalService()
+            else:
+                raise ValueError("Unsupported RAG_BACKEND")
 
             generator = HomilyGenerator(self.retrieval_service)
             self.graph = create_homily_graph(self.retrieval_service, generator)
@@ -84,7 +107,7 @@ class HomilyAgentHandler:
         Raises:
             ValueError: If method unknown or params invalid
         """
-        self._ensure_initialized()
+        await asyncio.to_thread(self._ensure_initialized)
 
         if method == "homily.generate":
             return await self._generate_homily(params)
@@ -217,7 +240,11 @@ async def serve_http(host: str = "0.0.0.0", port: int = 8002):
         **_get_basic_auth_config(),
     )
 
-    await server.serve_http(host=host, port=port)
+    try:
+        await server.serve_http(host=host, port=port)
+    finally:
+        if handler._pool is not None:
+            handler._pool.close()
 
 
 def main():
