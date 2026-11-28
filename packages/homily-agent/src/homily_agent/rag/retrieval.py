@@ -35,6 +35,7 @@ class RetrievedDocument:
     source: str
     score: float
     metadata: dict
+    chunk_id: str | None = None
 
 
 class RetrievalService:
