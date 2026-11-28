@@ -17,6 +17,7 @@ def test_invalid_batch_never_connects(vectors):
 def test_stage_does_not_activate():
     connect = MagicMock()
     cursor = connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = None
     fingerprint = PostgresWriter(connect).stage(
         "corpus", "release", {"dimensions": 2}, 2, [Chunk("id", "text", {})], [[1, 0]]
     )
