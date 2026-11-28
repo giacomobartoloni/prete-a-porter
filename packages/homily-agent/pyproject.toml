@@ -23,6 +23,12 @@ dependencies = [
 a2a-protocol = { path = "../a2a-protocol", editable = true }
 
 [project.optional-dependencies]
+postgres = [
+    "psycopg[binary]>=3.2,<4",
+    "psycopg-pool>=3.2,<4",
+    "transformers>=4.51,<5",
+    "onnxruntime>=1.19,<2",
+]
 ml = [
     "sentence-transformers>=2.2.0,<2.7.0",
     "torch>=2.5.0,<3.0.0",

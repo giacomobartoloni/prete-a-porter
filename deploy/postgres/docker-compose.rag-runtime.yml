@@ -1,0 +1,20 @@
+# Use with docker-compose.yml and docker-compose.postgres.yml.
+# Requires a built image containing the verified PostgreSQL runtime dependencies.
+services:
+  homily-agent:
+    environment:
+      RAG_BACKEND: postgres
+      RAG_DATABASE_URL: ${RAG_DATABASE_URL:?Set the rag_reader DSN}
+      RAG_PROFILE_PATH: /rag-profile.json
+      RAG_MODEL_DIR: /rag-model
+      RAG_HYBRID: ${RAG_HYBRID:-false}
+      RAG_TOP_K: ${RAG_TOP_K:-5}
+      RAG_MIN_SIMILARITY: ${RAG_MIN_SIMILARITY:--1}
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - ${RAG_LOCAL_MODEL_DIR:?Set the verified local model directory}:/rag-model:ro
+      - ${RAG_LOCAL_PROFILE_PATH:?Set the local profile JSON path}:/rag-profile.json:ro
+    depends_on:
+      shared-postgres:
+        condition: service_healthy

@@ -1,0 +1,44 @@
+name: pgvector integration
+on:
+  pull_request:
+    paths:
+      - 'deploy/postgres/**'
+      - 'deploy/chainlit/init.sql'
+      - 'packages/homily-agent/**'
+      - '.github/workflows/pgvector-integration.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_DB: preteaporter
+          POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d preteaporter"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: disposable-ci-only
+      PGDATABASE: preteaporter
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply fresh schema twice
+        run: |
+          for i in 1 2; do
+            psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/bootstrap.sql
+            psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/rag-schema.sql
+          done
+      - name: Verify isolation and publication
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/verify.sql
+          psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/verify-rag.sql
