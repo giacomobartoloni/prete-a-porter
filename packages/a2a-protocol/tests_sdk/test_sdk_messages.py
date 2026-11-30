@@ -12,12 +12,12 @@ from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import add_a2a_routes_to_fastapi, create_agent_card_routes, create_jsonrpc_routes
 from a2a.types import (
     AgentCapabilities, AgentCard, AgentInterface, AgentSkill, InvalidParamsError,
-    ListTasksRequest, Role, TaskState, UnsupportedOperationError,
+    ListTasksRequest, Message, Part, Role, StreamResponse, Task, TaskState, UnsupportedOperationError,
 )
 from fastapi import FastAPI
 
 from a2a_protocol.retention import BoundedTaskStore
-from a2a_protocol.sdk_messages import read_object, send_direct, structured_message
+from a2a_protocol.sdk_messages import InvalidAgentResult, read_object, send_direct, structured_message
 
 
 class EchoExecutor(AgentExecutor):
@@ -91,3 +91,30 @@ async def test_direct_and_failure_retention_through_real_sdk_handler(max_bytes, 
                 assert (await send_direct(client, {"operation": "echo"}))["status"] == "success"
     finally:
         await handler.aclose()
+
+
+class StubClient:
+    def __init__(self, responses):
+        self.responses = responses
+
+    async def send_message(self, request):
+        for response in self.responses:
+            yield response
+
+
+def reply(payload, role=Role.ROLE_AGENT):
+    return StreamResponse(message=structured_message(payload, role=role))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("responses", [
+    [],
+    [StreamResponse(task=Task(id="not-a-message"))],
+    [reply({"status": "success"}, Role.ROLE_USER)],
+    [reply({"status": "unexpected"})],
+    [StreamResponse(message=Message(role=Role.ROLE_AGENT, parts=[Part(text="not structured")]))],
+    [reply({"status": "success"}), reply({"status": "success"})],
+])
+async def test_invalid_remote_results_are_not_success(responses):
+    with pytest.raises(InvalidAgentResult):
+        await send_direct(StubClient(responses), {"operation": "echo"})

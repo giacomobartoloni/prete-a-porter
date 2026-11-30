@@ -55,6 +55,8 @@ async def test_ttl_replacement_delete_and_copy_semantics():
     await s.save(task("three"), ctx)
     now[0] = 19
     assert await s.get("one", ctx) is None
+    assert await s.get("three", ctx) is not None
+    now[0] = 20
     assert await s.get("three", ctx) is None
 
 
