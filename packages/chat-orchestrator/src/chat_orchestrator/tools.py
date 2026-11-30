@@ -515,6 +515,38 @@ def _normalize_date(date_str: Optional[str]) -> Optional[str]:
     return date_str
 
 
+def _integral_field(value: Any, *, minimum: int) -> int:
+    """Protobuf Value uses doubles; accept only actual integral numbers."""
+    if type(value) is int:
+        number = value
+    elif type(value) is float and value.is_integer():
+        number = int(value)
+    else:
+        raise ValueError("Invalid integral field in liturgy result")
+    if number < minimum:
+        raise ValueError("Invalid integral field in liturgy result")
+    return number
+
+
+def _validate_ritual_collection(data: Any, occasion: str) -> int:
+    """Check the ritual result and restore its integer IDs at the tool boundary."""
+    if not isinstance(data, dict) or set(data) != {occasion}:
+        raise ValueError("Liturgy agent returned an invalid ritual collection")
+    collection = data[occasion]
+    if not isinstance(collection, dict) or not _nonblank_string(collection.get("occasion_name")):
+        raise ValueError("Liturgy agent returned an invalid ritual collection")
+    readings = collection.get("general_readings")
+    if not isinstance(readings, list):
+        raise ValueError("Liturgy agent returned an invalid ritual collection")
+    for reading in readings:
+        if not _reading_fields_complete(reading) or not all(
+            _nonblank_string(reading.get(field)) for field in ("type", "theme")
+        ):
+            raise ValueError("Liturgy agent returned an incomplete ritual reading")
+        reading["id"] = _integral_field(reading.get("id"), minimum=1)
+    return len(readings)
+
+
 async def request_liturgical_data(
     occasion: str,
     date: Optional[str] = None
@@ -552,8 +584,20 @@ async def request_liturgical_data(
         {"operation": "get_readings", "occasion": occasion, "date": normalized_date or _today_iso()},
         timeout=60.0,
     )
-    if result["status"] == "success" and not isinstance(result.get("data"), dict):
-        raise ValueError("Liturgy agent returned no structured readings")
+    if result["status"] == "success":
+        data = result.get("data")
+        if not isinstance(data, dict):
+            raise ValueError("Liturgy agent returned no structured readings")
+        canonical = canonicalize_occasion(occasion)
+        if canonical != "mass":
+            if result.get("source") != "lectionary":
+                raise ValueError("Liturgy agent returned an invalid ritual source")
+            _validate_ritual_collection(data, canonical)
+        else:
+            mapped = _map_liturgical_data(result)
+            resolve_request_occasion(canonical, *_explicit_occasions_from_payload(result))
+            if mapped.get("date") != (normalized_date or _today_iso()) or not _required_readings_complete(mapped):
+                raise ValueError("Liturgy agent returned incomplete or mismatched readings")
     return result
 
 
@@ -579,8 +623,12 @@ async def get_lectionary_options(occasion: str) -> Dict[str, Any]:
         timeout=60.0,
     )
     if result["status"] == "success":
-        if not isinstance(result.get("lectionary"), dict) or result.get("occasion") != occasion:
+        if result.get("occasion") != occasion:
             raise ValueError("Liturgy agent returned an invalid lectionary")
+        actual_count = _validate_ritual_collection(result.get("lectionary"), occasion)
+        if _integral_field(result.get("readings_count"), minimum=0) != actual_count:
+            raise ValueError("Liturgy agent returned an inconsistent readings count")
+        result["readings_count"] = actual_count
         return {key: value for key, value in result.items() if key != "status"}
     return result
 

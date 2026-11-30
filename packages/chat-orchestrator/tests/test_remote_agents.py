@@ -57,10 +57,17 @@ async def test_actual_sdk_client_and_tool_contract(credentials, monkeypatch):
         data = message["parts"][0]["data"]
         seen.append(data)
         if data["operation"] == "get_readings":
-            result = {"status": "success", "data": {"sample": True}, "source": "web"}
+            reading = {"reference": "fixture reference", "text": "fixture text"}
+            result = {"status": "success", "source": "web", "data": {
+                "date": "2026-05-19", "occasion": "mass",
+                "first_reading": reading, "psalm": reading, "gospel": reading,
+            }}
         else:
             result = {"status": "success", "occasion": "marriage",
-                      "lectionary": {"marriage": {}}, "readings_count": 1}
+                      "lectionary": {"marriage": {"occasion_name": "Marriage", "general_readings": [
+                          {"id": 1, "reference": "fixture reference", "text": "fixture text",
+                           "type": "First", "theme": "fixture theme"},
+                      ]}}, "readings_count": 1}
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {
             "message": {"messageId": "reply", "role": "ROLE_AGENT", "parts": [{"data": result}]},
         }})
@@ -68,7 +75,10 @@ async def test_actual_sdk_client_and_tool_contract(credentials, monkeypatch):
     install_transport(monkeypatch, handler)
     assert (await tools.request_liturgical_data("mass", "2026-05-19"))["status"] == "success"
     lectionary = await tools.get_lectionary_options("marriage")
-    assert lectionary == {"occasion": "marriage", "lectionary": {"marriage": {}}, "readings_count": 1}
+    assert lectionary["occasion"] == "marriage"
+    assert lectionary["readings_count"] == 1
+    assert type(lectionary["readings_count"]) is int
+    assert type(lectionary["lectionary"]["marriage"]["general_readings"][0]["id"]) is int
     assert seen == [
         {"operation": "get_readings", "occasion": "mass", "date": "2026-05-19"},
         {"operation": "get_lectionary", "occasion": "marriage"},
@@ -111,3 +121,30 @@ async def test_domain_rejection_is_not_success(credentials, monkeypatch):
     }))
     result = await tools.request_liturgical_data("mass", "bad-date")
     assert result == {"status": "error", "error": "invalid_request"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count,reading_id", [(1.5, 1), (2, 1), (1, 1.5), (True, 1)])
+async def test_invalid_ritual_integral_fields_are_rejected(credentials, monkeypatch, count, reading_id):
+    monkeypatch.setattr(remote_agents, "request_agent", AsyncMock(return_value={
+        "status": "success", "occasion": "marriage", "readings_count": count,
+        "lectionary": {"marriage": {"occasion_name": "Marriage", "general_readings": [
+            {"id": reading_id, "reference": "fixture", "text": "fixture text",
+             "type": "First", "theme": "fixture theme"},
+        ]}},
+    }))
+    with pytest.raises(ValueError):
+        await tools.get_lectionary_options("marriage")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_date", ["2026-10-12", "2026-10-11"])
+async def test_incomplete_or_wrong_date_readings_rejected(credentials, monkeypatch, bad_date):
+    reading = {"reference": "fixture", "text": "fixture text"}
+    monkeypatch.setattr(remote_agents, "request_agent", AsyncMock(return_value={
+        "status": "success", "source": "web",
+        "data": {"date": bad_date, "occasion": "mass",
+                 "first_reading": reading, "psalm": reading, "gospel": reading},
+    }))
+    with pytest.raises(ValueError):
+        await tools.request_liturgical_data("mass", "2026-10-11")

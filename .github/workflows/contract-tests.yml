@@ -26,23 +26,23 @@ jobs:
 
       - name: Install a2a-protocol package
         working-directory: packages/a2a-protocol
-        run: uv sync
+        run: uv sync --locked
 
       - name: Install liturgy-agent package
         working-directory: packages/liturgy-agent
-        run: uv sync
+        run: uv sync --locked
 
       - name: Install homily-agent package
         working-directory: packages/homily-agent
-        run: uv sync
+        run: uv sync --locked
 
       - name: Install chat-orchestrator package
         working-directory: packages/chat-orchestrator
-        run: uv sync
+        run: uv sync --locked
 
       - name: Install contract test dependencies
         working-directory: contracts
-        run: uv sync
+        run: uv sync --locked
 
       - name: Start fixture Evangelizo upstream
         run: |
@@ -59,7 +59,7 @@ jobs:
       - name: Start liturgy agent
         working-directory: packages/liturgy-agent
         run: |
-          uv run python -m liturgy_agent.main --port 8001 &
+          uv run --locked python -m liturgy_agent.main --port 8001 &
           echo "LITURGY_PID=$!" >> $GITHUB_ENV
         env:
           TEST_MODE: true
@@ -71,7 +71,7 @@ jobs:
       - name: Start homily agent
         working-directory: packages/homily-agent
         run: |
-          uv run python -m homily_agent.main --port 8002 &
+          uv run --locked python -m homily_agent.main --port 8002 &
           echo "HOMILY_PID=$!" >> $GITHUB_ENV
         env:
           TEST_MODE: true
@@ -81,7 +81,7 @@ jobs:
       - name: Start chat orchestrator
         working-directory: packages/chat-orchestrator
         run: |
-          uv run python -m chat_orchestrator.main &
+          uv run --locked python -m chat_orchestrator.main &
           echo "CHAT_PID=$!" >> $GITHUB_ENV
         env:
           TEST_MODE: true
@@ -107,9 +107,17 @@ jobs:
             --attempts 30 \
             --sleep 1
 
+      - name: Check real orchestrator SDK client
+        working-directory: packages/chat-orchestrator
+        run: uv run --locked python ../../contracts/scripts/check_liturgy_sdk_client.py
+        env:
+          A2A_LITURGY_URL: http://localhost:8001
+          A2A_BASIC_AUTH_USERNAME: a2a-test
+          A2A_BASIC_AUTH_PASSWORD: a2a-test-secret
+
       - name: Run contract tests
         working-directory: contracts
-        run: uv run pytest tests/ -v --no-docker --junit-xml=test-results.xml
+        run: uv run --locked pytest tests/ -v --no-docker --junit-xml=test-results.xml
         env:
           A2A_LITURGY_URL: http://localhost:8001
           A2A_HOMILY_URL: http://localhost:8002
