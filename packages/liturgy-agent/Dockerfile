@@ -15,13 +15,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Stage 1: Copy dependency files FIRST (for layer caching)
-# Copy a2a-protocol fully (local dependency needs source)
-COPY packages/a2a-protocol /app/packages/a2a-protocol
+# Copy prete-agent-support fully (local dependency needs source)
+COPY packages/prete-agent-support /app/packages/prete-agent-support
 COPY packages/liturgy-agent/pyproject.toml /app/packages/liturgy-agent/
 COPY packages/liturgy-agent/uv.lock /app/packages/liturgy-agent/
-
-# Copy contract file for runtime agent metadata
-COPY contracts/liturgy-agent-contract.json /app/contracts/liturgy-agent-contract.json
 
 # Stage 2: Set working directory to liturgy-agent
 WORKDIR /app/packages/liturgy-agent

@@ -7,7 +7,7 @@ import httpx
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 
-from a2a_protocol.llm import create_llm
+from prete_agent_support.llm import create_llm
 
 
 @pytest.mark.asyncio

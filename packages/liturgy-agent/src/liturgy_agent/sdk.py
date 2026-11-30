@@ -12,8 +12,8 @@ from a2a.types import AgentSkill, InternalError, Role, UnsupportedOperationError
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
-from a2a_protocol.sdk_messages import InvalidAgentResult, read_object, structured_message
-from a2a_protocol.sdk_server import create_sdk_app
+from prete_agent_support.sdk_messages import InvalidAgentResult, read_object, structured_message
+from prete_agent_support.sdk_server import create_sdk_app
 
 logger = logging.getLogger(__name__)
 

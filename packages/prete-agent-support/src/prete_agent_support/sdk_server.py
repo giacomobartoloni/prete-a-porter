@@ -14,8 +14,8 @@ from a2a.types import (
 )
 from fastapi import FastAPI, Request, Response
 
-from a2a_protocol.retention import BoundedTaskStore
-from a2a_protocol.server import resolve_basic_auth_credentials
+from prete_agent_support.retention import BoundedTaskStore
+from prete_agent_support.auth import resolve_basic_auth_credentials
 
 
 def create_sdk_app(

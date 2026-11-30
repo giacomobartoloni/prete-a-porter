@@ -8,7 +8,7 @@ It is also a multi-agent A2A (Agent-to-Agent) system with a shared orchestration
 
 This project started as a way to force a conversation about architecture instead of just wiring up APIs. If you go through the code, here is what you will run into:
 
-**How to design an inter-agent protocol from scratch.** The A2A layer implements JSON-RPC 2.0 over HTTP. Client, server, transport — a few hundred lines, no framework abstraction hiding the details. Request IDs, error codes, retry logic, what happens when one service is down but the others are not.
+**How to design an inter-agent protocol, then adopt a standard implementation.** The original educational JSON-RPC stack remains in Git history. The current migration uses the official A2A 1.0 Python SDK for wire models, transport, client and server, keeping only application-specific policies and domain contracts. See [ADR-010](docs/adr/0010-official-a2a-sdk.md).
 
 **Three LangGraph patterns in one repo.** The chat orchestrator runs a ReAct loop — call the LLM, pick a tool, execute, repeat. The liturgy agent is a linear pipeline — parse, fetch, format, done. The homily agent uses intent routing — same entry point dispatches to generate, refine, or adjust-tone depending on what the request says. Same library, three different state machine shapes, comparable side by side.
 
@@ -71,14 +71,10 @@ cp .env.example .env
 # 3. Create the persistent data directory
 mkdir -p data
 
-# 4. Build the Inspector image required by the base Compose file
-git clone https://github.com/a2aproject/a2a-inspector.git ../a2a-inspector
-(cd ../a2a-inspector && docker build -t a2a-inspector .)
-
-# 5. Start the base stack
+# 4. Start the development stack
 docker compose up -d --build
 
-# 6. Wait until the orchestrator reports healthy
+# 5. Wait until the orchestrator reports healthy
 until curl -sf localhost:8000/health > /dev/null; do sleep 2; done; echo ready
 ```
 
@@ -258,49 +254,42 @@ so both ingestion and retrieval use the same embedding function.
 
 ## Testing A2A Protocol
 
-Export the same complete `A2A_BASIC_AUTH_USERNAME` / `A2A_BASIC_AUTH_PASSWORD`
-pair used by the agents. `/health` is public; `/`, `/message:send`, task routes
-and the Agent Card require Basic Auth.
+Export the complete `A2A_BASIC_AUTH_USERNAME` / `A2A_BASIC_AUTH_PASSWORD` pair.
+These examples target local development; production A2A requires HTTPS with
+verified server certificates (see [ADR-010](docs/adr/0010-official-a2a-sdk.md)).
 
 ```bash
-# Ping liturgy agent
-curl -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" -X POST http://localhost:8001/ \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc": "2.0", "id": "1", "method": "agent.ping", "params": {}}'
+curl -fsS http://localhost:8001/health
+curl -fsS http://localhost:8002/health
+curl -fsS -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" \
+  http://localhost:8001/.well-known/agent-card.json
 
-# Ping homily agent
-curl -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" -X POST http://localhost:8002/ \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc": "2.0", "id": "1", "method": "agent.ping", "params": {}}'
-
-# Get liturgical readings
-curl -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" -X POST http://localhost:8001/ \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc": "2.0", "id": "1", "method": "liturgy_agent.get_readings", "params": {"occasion": "mass"}}'
+curl -fsS -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" \
+  -H 'Content-Type: application/json' -H 'A2A-Version: 1.0' \
+  http://localhost:8001/ \
+  -d '{"jsonrpc":"2.0","id":"readings-1","method":"SendMessage","params":{"message":{"messageId":"message-1","role":"ROLE_USER","parts":[{"data":{"operation":"get_readings","occasion":"mass","date":"2026-10-11"}}]}}}'
 ```
 
-## A2A Inspector
+The response contains a native structured object in
+`result.message.parts[0].data`. See [the fixture-backed contract workflow](contracts/README.md)
+for independent raw JSON-RPC consumers and the real supervisor SDK client smoke
+against both agents. A host SDK client must use the exact advertised URL; the
+Docker internal service name is not interchangeable with localhost.
 
-A web-based debug tool for A2A agents. The Quick Start builds its required local
-image because the base Compose file includes this service without a build
-instruction. If you skipped that preparation, build and run it from the
-[upstream repo](https://github.com/a2aproject/a2a-inspector), starting at the repository root:
+## Optional A2A Inspector
+
+The upstream [A2A Inspector](https://github.com/a2aproject/a2a-inspector)
+is an optional external debug tool, not required for normal startup. Its current
+A2A 1.0/auth compatibility has not been verified by this migration.
 
 ```bash
 git clone https://github.com/a2aproject/a2a-inspector.git ../a2a-inspector
 (cd ../a2a-inspector && docker build -t a2a-inspector .)
-docker compose up -d a2a-inspector
+docker compose --profile debug up -d a2a-inspector
 ```
 
-Access at **http://localhost:8080**, then enter an agent URL
-(e.g., `http://liturgy-agent:8001`).
-
-Entering a URL alone does not authenticate the protected Agent Card or A2A
-routes. This repository does not configure or verify authenticated Inspector
-connections; use the authenticated curl examples above. An Inspector-compatible
-unauthenticated agent is a separate development/debug process with both
-credentials absent and `A2A_ALLOW_UNAUTHENTICATED=true`; keep the Compose agents
-protected.
+Do not disable service authentication or certificate verification to make the
+Inspector work. Prefer the verified fixture-backed SDK/curl paths above.
 
 ## Local Development (without Docker)
 

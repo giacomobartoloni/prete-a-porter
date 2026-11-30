@@ -262,7 +262,7 @@ async def test_nontext_provider_payload_gets_a_bounded_correction():
 
 @pytest.mark.asyncio
 async def test_unconfigured_production_never_falls_back_to_fixture(monkeypatch):
-    from a2a_protocol.llm import LLMNotConfiguredError
+    from prete_agent_support.llm import LLMNotConfiguredError
 
     for key in ["TEST_MODE", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY"]:
         monkeypatch.delenv(key, raising=False)

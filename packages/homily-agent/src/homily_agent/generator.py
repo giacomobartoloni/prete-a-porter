@@ -5,7 +5,7 @@ import logging
 import os
 from typing import Any
 
-from a2a_protocol.llm import create_llm
+from prete_agent_support.llm import create_llm
 
 from homily_agent.blocking import run_blocking
 from homily_agent.composition import DEFAULT_WORD_COUNTS, compose

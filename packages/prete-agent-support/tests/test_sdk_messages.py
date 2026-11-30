@@ -16,8 +16,8 @@ from a2a.types import (
 )
 from fastapi import FastAPI
 
-from a2a_protocol.retention import BoundedTaskStore
-from a2a_protocol.sdk_messages import InvalidAgentResult, read_object, send_direct, structured_message
+from prete_agent_support.retention import BoundedTaskStore
+from prete_agent_support.sdk_messages import InvalidAgentResult, read_object, send_direct, structured_message
 
 
 class EchoExecutor(AgentExecutor):

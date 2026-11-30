@@ -5,7 +5,7 @@ identity comes from the forwarded headers handled in ``identity.py``.
 
 ``ORCHESTRATOR_API_KEY`` must not be named ``OPENAI_API_KEY``: that name is
 already the upstream LLM provider key and reusing it would silently break
-provider selection in ``a2a_protocol.llm``.
+provider selection in ``prete_agent_support.llm``.
 """
 
 import logging

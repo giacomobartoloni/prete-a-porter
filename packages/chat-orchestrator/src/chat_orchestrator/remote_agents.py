@@ -6,8 +6,8 @@ from typing import Any
 import httpx
 from a2a.client import A2ACardResolver, ClientConfig, create_client
 
-from a2a_protocol.sdk_messages import InvalidAgentResult, send_direct
-from a2a_protocol.server import resolve_basic_auth_credentials
+from prete_agent_support.sdk_messages import InvalidAgentResult, send_direct
+from prete_agent_support.auth import resolve_basic_auth_credentials
 
 
 async def request_agent(agent_url: str, payload: dict[str, Any], *, timeout: float) -> dict[str, Any]:

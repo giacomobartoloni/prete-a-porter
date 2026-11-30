@@ -14,11 +14,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Set working directory
 WORKDIR /app
 
-# Stage 1: Copy a2a-protocol dependency (needed for local package build)
-COPY packages/a2a-protocol /app/packages/a2a-protocol
-
-# Copy contract file for runtime agent metadata
-COPY contracts/homily-agent-contract.json /app/contracts/homily-agent-contract.json
+# Stage 1: Copy prete-agent-support dependency (needed for local package build)
+COPY packages/prete-agent-support /app/packages/prete-agent-support
 
 # Stage 2: Copy homily-agent dependency files (for layer caching)
 COPY packages/homily-agent/pyproject.toml /app/packages/homily-agent/

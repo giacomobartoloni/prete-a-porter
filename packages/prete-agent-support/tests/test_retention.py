@@ -6,7 +6,7 @@ import pytest
 from a2a.server.context import ServerCallContext
 from a2a.types import ListTasksRequest, Task, TaskState, TaskStatus
 
-from a2a_protocol.retention import BoundedTaskStore
+from prete_agent_support.retention import BoundedTaskStore
 
 
 def task(task_id, state=TaskState.TASK_STATE_FAILED, *, context_id="ctx"):

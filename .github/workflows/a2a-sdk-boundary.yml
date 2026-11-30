@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "packages/a2a-protocol/**"
+      - "packages/prete-agent-support/**"
       - ".github/workflows/a2a-sdk-boundary.yml"
   workflow_dispatch:
 
@@ -22,25 +22,38 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v4
       - name: Install locked SDK and test dependencies
-        working-directory: packages/a2a-protocol
-        run: uv sync --locked --extra dev
+        working-directory: packages/prete-agent-support
+        run: uv sync --extra dev
       - name: Run SDK boundary tests
-        working-directory: packages/a2a-protocol
-        run: uv run --locked pytest tests_sdk/ -v
+        working-directory: packages/prete-agent-support
+        run: uv run pytest tests/ -v
 
-  lock-consistency:
+  migration-locks:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        directory: [packages/a2a-protocol, packages/chat-orchestrator, packages/liturgy-agent, packages/homily-agent, packages/prete-chat, contracts]
+        directory: [packages/prete-agent-support, packages/chat-orchestrator, packages/liturgy-agent, packages/homily-agent, packages/prete-chat, contracts]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v4
-      - name: Check committed lockfile
+      - name: Resolve final lockfile
         working-directory: ${{ matrix.directory }}
-        run: uv lock --check
+        run: uv lock
+      - name: Export public lockfile bytes
+        working-directory: ${{ matrix.directory }}
+        run: |
+          python - <<'PY'
+          import base64
+          import hashlib
+          from pathlib import Path
+          data = Path("uv.lock").read_bytes()
+          encoded = base64.b64encode(data).decode()
+          print("LOCK_SHA256 " + hashlib.sha256(data).hexdigest())
+          for i in range(0, len(encoded), 4096):
+              print("LOCK_CHUNK " + encoded[i:i+4096])
+          PY

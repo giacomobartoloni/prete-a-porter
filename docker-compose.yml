@@ -55,7 +55,6 @@ services:
     env_file:
       - .env
     environment:
-      - AGENT_CONTRACT_PATH=/app/contracts/liturgy-agent-contract.json
       - AGENT_URL=http://liturgy-agent:8001
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
       - A2A_BASIC_AUTH_PASSWORD=${A2A_BASIC_AUTH_PASSWORD:?A2A_BASIC_AUTH_PASSWORD is required}
@@ -84,7 +83,6 @@ services:
     env_file:
       - .env
     environment:
-      - AGENT_CONTRACT_PATH=/app/contracts/homily-agent-contract.json
       - AGENT_URL=http://homily-agent:8002
       - HOMILY_REQUEST_TIMEOUT_SECONDS=${HOMILY_REQUEST_TIMEOUT_SECONDS:-110}
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
@@ -245,6 +243,7 @@ services:
   # Access at http://localhost:8080, then enter http://liturgy-agent:8001
   # Port 8080 is blocked by Hetzner firewall in production
   a2a-inspector:
+    profiles: [debug]
     image: a2a-inspector
     ports:
       - "127.0.0.1:8080:8080"

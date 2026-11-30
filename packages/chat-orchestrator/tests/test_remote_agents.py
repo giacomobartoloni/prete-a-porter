@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
-from a2a_protocol.sdk_messages import InvalidAgentResult
+from prete_agent_support.sdk_messages import InvalidAgentResult
 from chat_orchestrator import remote_agents, tools
 
 URL = "http://liturgy.test"

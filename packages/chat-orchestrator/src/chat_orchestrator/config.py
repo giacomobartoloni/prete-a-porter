@@ -6,7 +6,7 @@ Handles LLM selection and initialization.
 
 import os
 
-from a2a_protocol.llm import create_llm, LLMNotConfiguredError
+from prete_agent_support.llm import create_llm, LLMNotConfiguredError
 
 from .exceptions import LLMNotConfiguredException
 from .utils.logging import get_logger
@@ -74,7 +74,7 @@ def get_llm() -> object:
 
     When ``TEST_MODE=true``, returns a LangChain-compatible fake that can run
     the real graph (``bind_tools`` / ``ainvoke`` / ``astream``). The shared
-    ``a2a_protocol`` TEST_MODE AsyncMock is intentionally not used here.
+    ``prete_agent_support`` TEST_MODE AsyncMock is intentionally not used here.
 
     Returns:
         ChatAnthropic, ChatGoogleGenerativeAI, ChatOpenAI, or the TEST_MODE fake.

@@ -24,7 +24,7 @@ from .graph import create_liturgy_agent_graph
 
 import uvicorn
 
-from a2a_protocol import create_llm
+from prete_agent_support import create_llm
 from .sdk import LiturgyRequestError, create_liturgy_app
 
 
