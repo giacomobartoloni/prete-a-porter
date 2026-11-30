@@ -25,7 +25,7 @@ from .graph import create_liturgy_agent_graph
 import uvicorn
 
 from a2a_protocol import create_llm
-from .sdk import create_liturgy_app
+from .sdk import LiturgyRequestError, create_liturgy_app
 
 
 # Configure logging
@@ -54,8 +54,8 @@ class LiturgyAgentHandler:
         Handle A2A method calls.
         
         Supported methods:
-        - liturgy_agent.get_readings: Get liturgical readings
-        - liturgy_agent.get_lectionary: Get lectionary options
+        - get_readings: Get liturgical readings
+        - get_lectionary: Get lectionary options
         
         Args:
             method: Agent method name
@@ -69,9 +69,9 @@ class LiturgyAgentHandler:
         """
         logger.info(f"Handling method: {method}")
         
-        if method == "liturgy_agent.get_readings":
+        if method == "get_readings":
             return await self._handle_get_readings(params)
-        elif method == "liturgy_agent.get_lectionary":
+        elif method == "get_lectionary":
             return await self._handle_get_lectionary(params)
         else:
             raise ValueError(f"Unknown method: {method}")
@@ -211,7 +211,7 @@ class LiturgyAgentHandler:
         try:
             lectionary_data = agent._load_lectionary(occasion)
             if lectionary_data is None:
-                raise ValueError(f"No lectionary data found for occasion: {occasion}")
+                raise LiturgyRequestError(f"No lectionary data found for occasion: {occasion}")
             occasion_data = lectionary_data.get(occasion, {})
             readings = occasion_data.get("general_readings", [])
             
@@ -221,7 +221,7 @@ class LiturgyAgentHandler:
                 "readings_count": len(readings)
             }
         except FileNotFoundError as e:
-            raise ValueError(f"No lectionary found for occasion: {occasion}") from e
+            raise LiturgyRequestError(f"No lectionary found for occasion: {occasion}") from e
     
     async def _execute_graph(self, state: LiturgyAgentState) -> Dict[str, Any]:
         """

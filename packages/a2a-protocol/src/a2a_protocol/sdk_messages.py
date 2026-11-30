@@ -27,7 +27,10 @@ def read_object(message: Message) -> dict[str, Any]:
     """Accept exactly one structured object; domain validation belongs to callers."""
     if len(message.parts) != 1 or not message.parts[0].HasField("data"):
         raise InvalidAgentResult("Expected one structured data part")
-    payload = MessageToDict(message.parts[0].data)
+    part = message.parts[0]
+    if part.media_type and part.media_type != "application/json":
+        raise InvalidAgentResult("Unsupported structured media type")
+    payload = MessageToDict(part.data)
     if not isinstance(payload, dict):
         raise InvalidAgentResult("Expected a JSON object")
     return payload

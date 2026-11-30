@@ -1,6 +1,11 @@
 # A2A Contract Tests
 
-Consumer-driven contract tests for the A2A (Agent-to-Agent) JSON-RPC 2.0 API.
+Consumer-driven contract tests for the A2A (Agent-to-Agent) JSON-RPC API.
+
+During the SDK migration, Liturgy uses A2A 1.0 `SendMessage` with native
+structured data parts and direct Message responses. Homily still uses the
+legacy transport until its coordinated migration. The branch is not a
+production cutover until both agents and their clients have migrated.
 Verifies that all agents comply with the protocol specification and produce
 responses that consumers expect.
 
@@ -23,7 +28,7 @@ The suite has four layers, each with different infrastructure requirements:
 | Layer | Files | Needs agents? | Needs Docker? | Tests run |
 |-------|-------|:---:|:---:|-----------|
 | **A. Contract definition** | `test_liturgy_contract.py::TestContractCompliance`, `test_homily_contract.py::TestHomilyContractDefinition` | No | No | Validates contract JSON files: required fields, method names, error codes, enum values |
-| **B. Live agent** | `test_liturgy_contract.py::TestLiturgyAgentContract`, `test_homily_contract.py::TestHomilyAgentContract`, `test_liturgy_fixture_backed.py` | Yes (env URLs) | No | Sends `message/send` requests, validates reply against Pydantic models. Required daily Mass checks use a fixture Evangelizo upstream (`EVANGELIZO_BASE_URL`); homily generate/refine/adjust are mandatory with local fixture/`TEST_MODE` data. Live upstream/LLM checks need `PRETE_RUN_OPTIONAL_LIVE=1` |
+| **B. Live agent** | `test_liturgy_contract.py::TestLiturgyAgentContract`, `test_homily_contract.py::TestHomilyAgentContract`, `test_liturgy_fixture_backed.py` | Yes (env URLs) | No | Sends native A2A 1.0 `SendMessage` to Liturgy and legacy `message/send` to Homily, validates replies against independent Pydantic models. Required daily Mass checks use a fixture Evangelizo upstream (`EVANGELIZO_BASE_URL`); homily generate/refine/adjust are mandatory with local fixture/`TEST_MODE` data. Live upstream/LLM checks need `PRETE_RUN_OPTIONAL_LIVE=1` |
 | **C. E2E** | `test_liturgy_agent_e2e.py`, `test_homily_agent_e2e.py`, `test_chat_orchestrator_e2e.py`, `test_scenarios_e2e.py` | Yes (ports 8000-8002) | No (explicit start) | Raw JSON-RPC POSTs + WebSocket flows. Start the test stack yourself; fixtures never manage Compose |
 | **D. Protocol unit** | `packages/a2a-protocol/tests/` | No | No | Mock-handler unit tests of the A2A server, transport, and LLM factory |
 

@@ -113,6 +113,7 @@ def reply(payload, role=Role.ROLE_AGENT):
     [reply({"status": "success"}, Role.ROLE_USER)],
     [reply({"status": "unexpected"})],
     [StreamResponse(message=Message(role=Role.ROLE_AGENT, parts=[Part(text="not structured")]))],
+    [StreamResponse(message=Message(role=Role.ROLE_AGENT, parts=[Part(data=structured_message({"status": "success"}, role=Role.ROLE_AGENT).parts[0].data, media_type="text/plain")]))],
     [reply({"status": "success"}), reply({"status": "success"})],
 ])
 async def test_invalid_remote_results_are_not_success(responses):
