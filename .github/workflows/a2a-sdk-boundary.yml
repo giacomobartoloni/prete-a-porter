@@ -1,0 +1,29 @@
+name: A2A SDK Boundary
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/a2a-protocol/**"
+      - ".github/workflows/a2a-sdk-boundary.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned SDK and test dependencies
+        run: |
+          python -m pip install "a2a-sdk[fastapi]==1.3.1" -e "packages/a2a-protocol[dev]"
+          python -m pip check
+      - name: Run SDK boundary tests
+        working-directory: packages/a2a-protocol
+        run: python -m pytest tests_sdk/ -v
