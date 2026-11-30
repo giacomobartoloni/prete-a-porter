@@ -119,6 +119,7 @@ class HomilyAgentHandler:
             lit_reading = LiturgicalReading(**liturgical_data)
             if "metadata" not in liturgical_data:
                 lit_reading.metadata.occasion = occasion
+                lit_reading.metadata.date = lit_reading.date
             if lit_reading.occasion != occasion or lit_reading.metadata.occasion != occasion:
                 raise ValueError(
                     f"Liturgical occasion conflict: request={occasion}, "

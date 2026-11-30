@@ -12,7 +12,7 @@ from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
 from a2a.types import AgentSkill, InternalError, Role, UnsupportedOperationError
 from fastapi import FastAPI
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from a2a_protocol.sdk_messages import InvalidAgentResult, read_object, structured_message
 from a2a_protocol.sdk_server import create_sdk_app
@@ -26,7 +26,7 @@ class HomilyRequest(BaseModel):
     operation: Literal["generate", "refine", "adjust_tone"]
     occasion: Literal["mass", "marriage", "baptism", "funeral"] = "mass"
     liturgical_data: dict[str, Any]
-    preferences: dict[str, Any] = {}
+    preferences: dict[str, Any] = Field(default_factory=dict)
     existing_draft: str | None = None
 
     @model_validator(mode="after")
@@ -36,6 +36,8 @@ class HomilyRequest(BaseModel):
         if self.operation == "generate" and self.existing_draft is not None:
             raise ValueError("A generation request cannot include a draft")
         data = dict(self.liturgical_data)
+        if not isinstance(data.get("date"), str):
+            raise ValueError("An explicit liturgical date is required")
         data.setdefault("occasion", self.occasion)
         metadata = data.get("metadata")
         if isinstance(metadata, dict):
@@ -133,8 +135,11 @@ class HomilyExecutor(AgentExecutor):
 
     async def aclose(self) -> None:
         """Drain already-cancelled work without releasing its slot early."""
-        if self._active:
-            await asyncio.gather(*tuple(self._active), return_exceptions=True)
+        active = tuple(self._active)
+        for task in active:
+            task.cancel()
+        if active:
+            await asyncio.gather(*active, return_exceptions=True)
 
 
 def create_homily_app(

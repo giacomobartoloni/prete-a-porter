@@ -1,6 +1,5 @@
 """Precise authoring constraints cross the existing A2A boundary unchanged."""
 
-from contextlib import asynccontextmanager
 
 import pytest
 
@@ -9,21 +8,15 @@ from chat_orchestrator import tools
 
 @pytest.mark.asyncio
 async def test_word_count_and_revision_constraints_reach_specialist_without_retries(monkeypatch):
-    import a2a_protocol
+    from chat_orchestrator import remote_agents
 
-    observed = {}
+    observed = []
 
-    class Client:
-        async def call_agent_method(self, method, params, timeout):
-            observed.update(method=method, params=params, timeout=timeout)
-            return {"status": "success", "data": {"homily": "specialist output"}}
+    async def client(url, payload, *, timeout):
+        observed.append((url, payload, timeout))
+        return {"status": "success", "data": {"homily": "specialist output"}}
 
-    @asynccontextmanager
-    async def client(**config):
-        observed["config"] = config
-        yield Client()
-
-    monkeypatch.setattr(a2a_protocol, "a2a_client", client)
+    monkeypatch.setattr(remote_agents, "request_agent", client)
 
     async def full(mapped, occasion):
         return mapped
@@ -40,10 +33,13 @@ async def test_word_count_and_revision_constraints_reach_specialist_without_retr
     prefs = {"target_word_count": 200, "instructions": "Riscrivi con una lite tra fratelli", "target_audience": "youth"}
     result = await tools.request_homily_refinement(data, "mass", prefs, "Bozza integrale")
     assert result["status"] == "success"
-    assert observed["params"]["preferences"] == prefs
-    assert observed["params"]["existing_draft"] == "Bozza integrale"
-    assert observed["config"]["retries"] == 1
-    assert observed["timeout"] == 110
+    assert len(observed) == 1
+    url, payload, timeout = observed[0]
+    assert url.endswith(":8002")
+    assert payload["operation"] == "refine"
+    assert payload["preferences"] == prefs
+    assert payload["existing_draft"] == "Bozza integrale"
+    assert timeout == 110
 
 
 @pytest.mark.asyncio
