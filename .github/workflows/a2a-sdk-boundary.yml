@@ -27,3 +27,33 @@ jobs:
       - name: Run SDK boundary tests
         working-directory: packages/a2a-protocol
         run: python -m pytest tests_sdk/ -v
+
+  migration-locks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [packages/a2a-protocol, packages/chat-orchestrator, packages/liturgy-agent, packages/homily-agent, packages/prete-chat, contracts]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v4
+      - name: Resolve lockfile
+        working-directory: ${{ matrix.directory }}
+        run: uv lock
+      - name: Export public lockfile bytes
+        working-directory: ${{ matrix.directory }}
+        run: |
+          python - <<'PY'
+          import base64
+          import hashlib
+          from pathlib import Path
+          data = Path("uv.lock").read_bytes()
+          encoded = base64.b64encode(data).decode()
+          print("LOCK_SHA256 " + hashlib.sha256(data).hexdigest())
+          for i in range(0, len(encoded), 4096):
+              print("LOCK_CHUNK " + encoded[i:i+4096])
+          PY

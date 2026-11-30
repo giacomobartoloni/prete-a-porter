@@ -418,20 +418,6 @@ def _get_auth_config() -> Dict[str, Any]:
     }
 
 
-def _get_liturgy_transport_config() -> Dict[str, Any]:
-    """
-    Get A2A transport configuration for liturgy agent from environment.
-    
-    Returns:
-        Dictionary with agent_url for HTTP transport
-    """
-    config = {
-        "agent_url": os.environ.get("A2A_LITURGY_URL", "http://localhost:8001")
-    }
-    config.update(_get_auth_config())
-    return config
-
-
 def _get_homily_transport_config() -> Dict[str, Any]:
     """
     Get A2A transport configuration for homily agent from environment.
@@ -557,19 +543,18 @@ async def request_liturgical_data(
         ... )
         >>> print(data["readings"]["gospel"]["reference"])
     """
-    from a2a_protocol import a2a_client
+    from chat_orchestrator.remote_agents import request_agent
 
-    config = _get_liturgy_transport_config()
     normalized_date = _normalize_date(date)
     logger.info(f"Requesting liturgical data: occasion={occasion}, date={normalized_date}")
-
-    async with a2a_client(**config) as client:
-        result = await client.call_agent_method(
-            method="liturgy_agent.get_readings",
-            params={"occasion": occasion, "date": normalized_date or _today_iso()},
-            timeout=60.0,
-        )
-        return result
+    result = await request_agent(
+        os.environ.get("A2A_LITURGY_URL", "http://localhost:8001"),
+        {"operation": "get_readings", "occasion": occasion, "date": normalized_date or _today_iso()},
+        timeout=60.0,
+    )
+    if result["status"] == "success" and not isinstance(result.get("data"), dict):
+        raise ValueError("Liturgy agent returned no structured readings")
+    return result
 
 
 async def get_lectionary_options(occasion: str) -> Dict[str, Any]:
@@ -585,18 +570,19 @@ async def get_lectionary_options(occasion: str) -> Dict[str, Any]:
     Raises:
         RuntimeError: If A2A communication fails
     """
-    from a2a_protocol import a2a_client
+    from chat_orchestrator.remote_agents import request_agent
 
-    config = _get_liturgy_transport_config()
     logger.info(f"Requesting lectionary options: occasion={occasion}")
-
-    async with a2a_client(**config) as client:
-        result = await client.call_agent_method(
-            method="liturgy_agent.get_lectionary",
-            params={"occasion": occasion},
-            timeout=60.0,
-        )
-        return result
+    result = await request_agent(
+        os.environ.get("A2A_LITURGY_URL", "http://localhost:8001"),
+        {"operation": "get_lectionary", "occasion": occasion},
+        timeout=60.0,
+    )
+    if result["status"] == "success":
+        if not isinstance(result.get("lectionary"), dict) or result.get("occasion") != occasion:
+            raise ValueError("Liturgy agent returned an invalid lectionary")
+        return {key: value for key, value in result.items() if key != "status"}
+    return result
 
 
 # ========== SYNCHRONOUS WRAPPERS FOR LANGCHAIN TOOLS ==========

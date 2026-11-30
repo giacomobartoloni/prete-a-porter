@@ -1,8 +1,7 @@
 """
 Main entry point for Liturgy Agent as an A2A (Agent-to-Agent) server.
 
-Implements the A2A Protocol using JSON-RPC 2.0 for communication.
-HTTP transport only (SSE streaming for real-time responses).
+Uses the official A2A 1.0 SDK over JSON-RPC HTTP.
 
 Usage:
     # Start HTTP server (default port 8001)
@@ -17,20 +16,16 @@ import sys
 import asyncio
 import argparse
 from datetime import datetime
-from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 import logging
 
 from .state import LiturgyAgentState
 from .graph import create_liturgy_agent_graph
 
-# Import A2A protocol
-try:
-    from a2a_protocol import create_server, AgentHandler, create_llm
-    HAS_A2A = True
-except ImportError:
-    HAS_A2A = False
-    logging.warning("A2A protocol not available")
+import uvicorn
+
+from a2a_protocol import create_llm
+from .sdk import create_liturgy_app
 
 
 # Configure logging
@@ -277,46 +272,14 @@ class LiturgyAgentHandler:
         }
 
 
-def _get_contract_path() -> Optional[str]:
-    """Resolve contract path from env var or default relative path."""
-    env_path = os.getenv("AGENT_CONTRACT_PATH")
-    if env_path:
-        return env_path
-    default = Path(__file__).parent.parent.parent.parent.parent / "contracts" / "liturgy-agent-contract.json"
-    if default.exists():
-        return str(default)
-    logger.warning("Contract file not found via AGENT_CONTRACT_PATH or default path")
-    return None
-
-
-def _get_agent_url() -> Optional[str]:
-    """Resolve agent public URL from env var."""
-    return os.getenv("AGENT_URL")
-
-
-def _get_basic_auth_config() -> dict:
-    return {
-        "basic_auth_username": os.getenv("A2A_BASIC_AUTH_USERNAME"),
-        "basic_auth_password": os.getenv("A2A_BASIC_AUTH_PASSWORD"),
-    }
-
-
 async def serve_http(host: str = "0.0.0.0", port: int = 8001):
-    """Serve agent via HTTP."""
-    if not HAS_A2A:
-        logger.error("A2A protocol not available. Cannot start server.")
-        sys.exit(1)
-    
-    handler = LiturgyAgentHandler()
-    server = create_server(
-        handler=handler,
-        name="liturgy_agent",
-        contract_path=_get_contract_path(),
-        agent_url=_get_agent_url(),
-        **_get_basic_auth_config(),
+    """Serve the specialist over the official A2A SDK."""
+    app = create_liturgy_app(
+        LiturgyAgentHandler(),
+        agent_url=os.getenv("AGENT_URL") or f"http://localhost:{port}",
     )
-    
-    await server.serve_http(host=host, port=port)
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port))
+    await server.serve()
 
 
 def main():
