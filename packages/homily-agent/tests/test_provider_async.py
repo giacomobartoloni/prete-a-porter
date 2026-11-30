@@ -21,6 +21,7 @@ async def test_factory_native_async_adapter_cancelled_without_retry(monkeypatch,
                  "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "OPENAI_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(key, "fixture-not-a-real-key")
+    monkeypatch.setenv("ANTHROPIC_MODEL_NAME", "claude-sonnet-4-6")
     monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "false")
     entered = asyncio.Event()
     cancelled = asyncio.Event()
@@ -47,11 +48,17 @@ async def test_factory_native_async_adapter_cancelled_without_retry(monkeypatch,
     assert type(model)._agenerate is not BaseChatModel._agenerate
     assert model.max_retries == 0
     task = asyncio.create_task(model.ainvoke("fixture"))
+    signal = asyncio.create_task(entered.wait())
     try:
-        await asyncio.wait_for(entered.wait(), 3)
+        done, _ = await asyncio.wait({task, signal}, timeout=5, return_when=asyncio.FIRST_COMPLETED)
+        if task in done:
+            task.result()  # Surface pre-transport failures instead of masking them as timeouts.
+        assert signal in done, "Provider did not reach the intercepted async HTTP transport"
     finally:
+        signal.cancel()
         task.cancel()
         outcomes = await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(signal, return_exceptions=True)
     assert isinstance(outcomes[0], asyncio.CancelledError)
     assert cancelled.is_set()
     assert len(calls) == 1
