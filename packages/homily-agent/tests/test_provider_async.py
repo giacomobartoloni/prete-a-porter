@@ -39,6 +39,11 @@ async def test_factory_native_async_adapter_cancelled_without_retry(monkeypatch,
         raise AssertionError("Unexpected unmocked network call")
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    if key == "ANTHROPIC_API_KEY":
+        # Anthropic 1.17.0 uses httpx2, not httpx.
+        import httpx2
+
+        monkeypatch.setattr(httpx2.AsyncClient, "send", send)
     monkeypatch.setattr(socket.socket, "connect", forbid_network)
     monkeypatch.setattr(socket.socket, "connect_ex", forbid_network)
     monkeypatch.setattr(socket, "getaddrinfo", forbid_network)
