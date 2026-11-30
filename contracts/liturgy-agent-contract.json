@@ -1,69 +1,32 @@
 {
   "name": "liturgy-agent",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "transport": {
     "type": "http",
     "port": 8001,
     "endpoint": "/",
-    "message_send_endpoint": "/message:send",
     "authentication": "HTTP Basic Auth on application routes; /health is public"
   },
   "protocol": {
     "type": "jsonrpc",
-    "version": "2.0"
+    "version": "2.0",
+    "a2a_version": "1.0",
+    "method": "SendMessage",
+    "input": "Message.parts[0].data",
+    "output": "result.message.parts[0].data"
   },
-  "methods": [
+  "error_codes": {
+    "-32601": "JSON-RPC method not found",
+    "-32602": "Invalid protocol parameters",
+    "-32603": "Unexpected internal error"
+  },
+  "error_semantics": {
+    "domain": "Expected input errors, unavailable data and deadlines return status:error in a direct structured Message.",
+    "protocol": "Malformed protocol requests and unknown RPC methods use standard SDK JSON-RPC errors; unexpected executor failures are not successful domain results."
+  },
+  "operations": [
     {
-      "name": "agent.ping",
-      "description": "Health check endpoint. Returns pong response with agent metadata.",
-      "params": {
-        "additionalProperties": false,
-        "properties": {},
-        "type": "object"
-      },
-      "returns": {
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "const": "pong",
-            "type": "string"
-          },
-          "agent": {
-            "type": "string",
-            "const": "liturgy_agent"
-          },
-          "version": {
-            "pattern": "\\S",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "agent",
-          "version"
-        ],
-        "type": "object"
-      },
-      "examples": {
-        "request": {
-          "jsonrpc": "2.0",
-          "id": "1",
-          "method": "agent.ping",
-          "params": {}
-        },
-        "response": {
-          "jsonrpc": "2.0",
-          "id": "1",
-          "result": {
-            "status": "pong",
-            "agent": "liturgy_agent",
-            "version": "0.1.0"
-          }
-        }
-      }
-    },
-    {
-      "name": "liturgy_agent.get_readings",
+      "name": "get_readings",
       "description": "Get liturgical readings for a specific occasion and optional date. Returns readings from web scraping (for daily mass) or lectionary files (for special occasions).",
       "params": {
         "additionalProperties": false,
@@ -484,27 +447,23 @@
       },
       "errors": [
         {
-          "code": -32603,
-          "message": "Internal error",
-          "data": {
-            "error_id": "example1"
-          },
-          "condition": "Custom handler rejects input or fails; details are logged server-side only"
+          "status": "error",
+          "error": "invalid_request"
+        },
+        {
+          "status": "error",
+          "error": "deadline_exceeded"
         }
       ],
       "examples": {
         "request_daily_mass": {
-          "jsonrpc": "2.0",
-          "id": "2",
-          "method": "liturgy_agent.get_readings",
-          "params": {
+          "request": {
+            "operation": "get_readings",
             "occasion": "daily",
             "date": "2026-05-19"
           }
         },
         "response_daily_mass": {
-          "jsonrpc": "2.0",
-          "id": "2",
           "result": {
             "status": "success",
             "data": {
@@ -542,16 +501,12 @@
           }
         },
         "request_marriage": {
-          "jsonrpc": "2.0",
-          "id": "3",
-          "method": "liturgy_agent.get_readings",
-          "params": {
+          "request": {
+            "operation": "get_readings",
             "occasion": "marriage"
           }
         },
         "response_marriage": {
-          "jsonrpc": "2.0",
-          "id": "3",
           "result": {
             "status": "success",
             "data": {
@@ -572,8 +527,6 @@
           }
         },
         "response_upstream_error": {
-          "jsonrpc": "2.0",
-          "id": "2",
           "result": {
             "status": "error",
             "error": "Fixture upstream unavailable",
@@ -581,21 +534,15 @@
           }
         },
         "response_invalid_params": {
-          "jsonrpc": "2.0",
-          "id": "2",
-          "error": {
-            "code": -32603,
-            "message": "Internal error",
-            "data": {
-              "error_id": "example1"
-            }
+          "result": {
+            "status": "error",
+            "error": "invalid_request"
           }
         }
-      },
-      "semantics": "sunday/mass/weekday/daily return canonical mass with top-level readings. Sunday metadata requires nonblank second reading; weekday second is optional. Ritual data is keyed by marriage/baptism/funeral; upstream failure is status=error."
+      }
     },
     {
-      "name": "liturgy_agent.get_lectionary",
+      "name": "get_lectionary",
       "description": "Get lectionary options for a specific occasion. Returns available readings from pre-loaded lectionary files.",
       "params": {
         "additionalProperties": false,
@@ -615,117 +562,153 @@
         "type": "object"
       },
       "returns": {
-        "additionalProperties": false,
-        "properties": {
-          "occasion": {
-            "enum": [
-              "marriage",
-              "baptism",
-              "funeral"
-            ],
-            "type": "string"
-          },
-          "lectionary": {
-            "additionalProperties": {
-              "additionalProperties": false,
-              "properties": {
-                "occasion_name": {
-                  "pattern": "\\S",
-                  "type": "string"
-                },
-                "general_readings": {
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "reference": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      },
-                      "text": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      },
-                      "type": {
-                        "enum": [
-                          "First",
-                          "Second",
-                          "Gospel",
-                          "Psalm",
-                          "Alleluia"
-                        ],
-                        "type": "string"
-                      },
-                      "id": {
-                        "exclusiveMinimum": 0,
-                        "type": "integer"
-                      },
-                      "theme": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "reference",
-                      "text",
-                      "type",
-                      "id",
-                      "theme"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "success",
+                "type": "string"
               },
-              "required": [
-                "occasion_name",
-                "general_readings"
-              ],
-              "type": "object"
+              "occasion": {
+                "enum": [
+                  "marriage",
+                  "baptism",
+                  "funeral"
+                ],
+                "type": "string"
+              },
+              "lectionary": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "occasion_name": {
+                      "pattern": "\\S",
+                      "type": "string"
+                    },
+                    "general_readings": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "reference": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "text": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "type": {
+                            "enum": [
+                              "First",
+                              "Second",
+                              "Gospel",
+                              "Psalm",
+                              "Alleluia"
+                            ],
+                            "type": "string"
+                          },
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          },
+                          "theme": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "reference",
+                          "text",
+                          "type",
+                          "id",
+                          "theme"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "occasion_name",
+                    "general_readings"
+                  ],
+                  "type": "object"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "marriage",
+                    "baptism",
+                    "funeral"
+                  ]
+                },
+                "type": "object"
+              },
+              "readings_count": {
+                "minimum": 0,
+                "type": "integer"
+              }
             },
-            "propertyNames": {
-              "enum": [
-                "marriage",
-                "baptism",
-                "funeral"
-              ]
-            },
+            "required": [
+              "status",
+              "occasion",
+              "lectionary",
+              "readings_count"
+            ],
             "type": "object"
           },
-          "readings_count": {
-            "minimum": 0,
-            "type": "integer"
+          {
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "error",
+                "type": "string"
+              },
+              "error": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "status",
+              "error"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "occasion",
-          "lectionary",
-          "readings_count"
-        ],
-        "type": "object"
+        ]
       },
       "errors": [
         {
-          "code": -32603,
-          "message": "Internal error",
-          "data": {
-            "error_id": "example1"
-          },
-          "condition": "Custom handler rejects input or fails; details are logged server-side only"
+          "status": "error",
+          "error": "invalid_request"
+        },
+        {
+          "status": "error",
+          "error": "deadline_exceeded"
         }
       ],
       "examples": {
         "request": {
-          "jsonrpc": "2.0",
-          "id": "4",
-          "method": "liturgy_agent.get_lectionary",
-          "params": {
+          "request": {
+            "operation": "get_lectionary",
             "occasion": "marriage"
           }
         },
         "response_success": {
-          "jsonrpc": "2.0",
-          "id": "4",
           "result": {
+            "status": "success",
             "occasion": "marriage",
             "lectionary": {
               "marriage": {
@@ -745,25 +728,12 @@
           }
         },
         "response_error": {
-          "jsonrpc": "2.0",
-          "id": "4",
-          "error": {
-            "code": -32603,
-            "message": "Internal error",
-            "data": {
-              "error_id": "example1"
-            }
+          "result": {
+            "status": "error",
+            "error": "invalid_request"
           }
         }
       }
     }
-  ],
-  "error_codes": {
-    "-32603": "Internal error; sanitized custom-handler failure with data.error_id"
-  },
-  "error_semantics": {
-    "custom_root": "Custom method exceptions (unknown method, invalid/missing parameters, unexpected failures) return -32603 Internal error with data.error_id. Typed -32601/-32602 mapping is deferred.",
-    "message_send": "Handler exceptions inside message/send become sanitized error text in the agent reply, not a JSON-RPC error envelope.",
-    "built_in_routes": "Task routing has separate behavior; this contract does not promise custom-handler -32601/-32602 or domain-specific codes."
-  }
+  ]
 }

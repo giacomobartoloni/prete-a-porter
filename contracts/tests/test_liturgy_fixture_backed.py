@@ -36,7 +36,7 @@ async def test_fixture_backed_get_readings_happy(agent_available, occasion):
     require_agent_available(agent_available)
 
     data = await make_message_send(
-        "liturgy_agent.get_readings",
+        "get_readings",
         {"occasion": occasion, "date": "2026-05-19"},
     )
     reply = extract_reply(data)
@@ -55,7 +55,7 @@ async def test_fixture_backed_get_readings_happy(agent_available, occasion):
 async def test_fixture_backed_sunday_requires_complete_second(agent_available):
     require_agent_available(agent_available)
     data = await make_message_send(
-        "liturgy_agent.get_readings", {"occasion": "mass", "date": "2026-10-11"}
+        "get_readings", {"occasion": "mass", "date": "2026-10-11"}
     )
     result = DailyMassResultContract.model_validate(extract_reply(data))
     assert result.status == "success"
@@ -69,7 +69,7 @@ async def test_fixture_backed_get_readings_upstream_error(agent_available):
     require_agent_available(agent_available)
 
     data = await make_message_send(
-        "liturgy_agent.get_readings",
+        "get_readings",
         {"occasion": "mass", "date": "2099-12-31"},
     )
     reply = extract_reply(data)
@@ -84,7 +84,7 @@ async def test_fixture_backed_current_date_readings(agent_available):
     require_agent_available(agent_available)
 
     data = await make_message_send(
-        "liturgy_agent.get_readings",
+        "get_readings",
         {"occasion": "mass"},
     )
     reply = extract_reply(data)
@@ -100,7 +100,7 @@ async def test_fixture_backed_malformed_reference_displayed(agent_available):
     require_agent_available(agent_available)
 
     data = await make_message_send(
-        "liturgy_agent.get_readings",
+        "get_readings",
         {"occasion": "mass", "date": "2099-12-29"},
     )
     reply = extract_reply(data)
