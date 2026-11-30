@@ -5,6 +5,13 @@ on:
     branches: [main]
     paths:
       - "packages/prete-agent-support/**"
+      - "packages/chat-orchestrator/**"
+      - "packages/homily-agent/**"
+      - "packages/liturgy-agent/**"
+      - "packages/prete-chat/**"
+      - "contracts/**"
+      - "docker-compose.yml"
+      - "deploy/**"
       - ".github/workflows/a2a-sdk-boundary.yml"
   workflow_dispatch:
 
@@ -23,12 +30,12 @@ jobs:
       - uses: astral-sh/setup-uv@v4
       - name: Install locked SDK and test dependencies
         working-directory: packages/prete-agent-support
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Run SDK boundary tests
         working-directory: packages/prete-agent-support
-        run: uv run pytest tests/ -v
+        run: uv run --locked pytest tests/ -v
 
-  migration-locks:
+  lock-consistency:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     strategy:
@@ -41,19 +48,18 @@ jobs:
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v4
-      - name: Resolve final lockfile
+      - name: Check committed lockfile
         working-directory: ${{ matrix.directory }}
-        run: uv lock
-      - name: Export public lockfile bytes
-        working-directory: ${{ matrix.directory }}
+        run: uv lock --check
+
+  legacy-stack-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check legacy stack is not shipped
         run: |
-          python - <<'PY'
-          import base64
-          import hashlib
-          from pathlib import Path
-          data = Path("uv.lock").read_bytes()
-          encoded = base64.b64encode(data).decode()
-          print("LOCK_SHA256 " + hashlib.sha256(data).hexdigest())
-          for i in range(0, len(encoded), 4096):
-              print("LOCK_CHUNK " + encoded[i:i+4096])
-          PY
+          test ! -e packages/a2a-protocol
+          if git grep -nE 'a2a_protocol|a2a-protocol|call_agent_method|AGENT_CONTRACT_PATH' -- packages contracts .github deploy docker-compose.yml ':!*.md' ':!*.json' ':!*.lock'; then
+            echo "Legacy runtime or packaging reference detected"
+            exit 1
+          fi
