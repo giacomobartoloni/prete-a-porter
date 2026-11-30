@@ -1,7 +1,7 @@
 """Official SDK client tests with a deterministic HTTP transport."""
 
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -144,6 +144,33 @@ async def test_incomplete_or_wrong_date_readings_rejected(credentials, monkeypat
     monkeypatch.setattr(remote_agents, "request_agent", AsyncMock(return_value={
         "status": "success", "source": "web",
         "data": {"date": bad_date, "occasion": "mass",
+                 "first_reading": reading, "psalm": reading, "gospel": reading},
+    }))
+    with pytest.raises(ValueError):
+        await tools.request_liturgical_data("mass", "2026-10-11")
+
+
+@pytest.mark.asyncio
+async def test_default_date_is_resolved_only_once(credentials, monkeypatch):
+    today = Mock(side_effect=["2026-05-19", "2026-05-20"])
+    monkeypatch.setattr(tools, "_today_iso", today)
+    reading = {"reference": "fixture", "text": "fixture text"}
+    monkeypatch.setattr(remote_agents, "request_agent", AsyncMock(return_value={
+        "status": "success", "source": "web",
+        "data": {"date": "2026-05-19", "occasion": "mass",
+                 "first_reading": reading, "psalm": reading, "gospel": reading},
+    }))
+    assert (await tools.request_liturgical_data("mass"))["status"] == "success"
+    today.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_sunday_requires_second_even_with_wrong_day_kind(credentials, monkeypatch):
+    reading = {"reference": "fixture", "text": "fixture text"}
+    monkeypatch.setattr(remote_agents, "request_agent", AsyncMock(return_value={
+        "status": "success", "source": "web",
+        "data": {"date": "2026-10-11", "occasion": "mass",
+                 "metadata": {"sunday_or_weekday": "Weekday"},
                  "first_reading": reading, "psalm": reading, "gospel": reading},
     }))
     with pytest.raises(ValueError):

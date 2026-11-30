@@ -577,11 +577,11 @@ async def request_liturgical_data(
     """
     from chat_orchestrator.remote_agents import request_agent
 
-    normalized_date = _normalize_date(date)
-    logger.info(f"Requesting liturgical data: occasion={occasion}, date={normalized_date}")
+    requested_date = _normalize_date(date) or _today_iso()
+    logger.info(f"Requesting liturgical data: occasion={occasion}, date={requested_date}")
     result = await request_agent(
         os.environ.get("A2A_LITURGY_URL", "http://localhost:8001"),
-        {"operation": "get_readings", "occasion": occasion, "date": normalized_date or _today_iso()},
+        {"operation": "get_readings", "occasion": occasion, "date": requested_date},
         timeout=60.0,
     )
     if result["status"] == "success":
@@ -596,7 +596,14 @@ async def request_liturgical_data(
         else:
             mapped = _map_liturgical_data(result)
             resolve_request_occasion(canonical, *_explicit_occasions_from_payload(result))
-            if mapped.get("date") != (normalized_date or _today_iso()) or not _required_readings_complete(mapped):
+            metadata = data.get("metadata")
+            if (
+                mapped.get("date") != requested_date
+                or (isinstance(metadata, dict) and metadata.get("date", requested_date) != requested_date)
+                or not _required_readings_complete(mapped)
+                or (datetime.fromisoformat(requested_date).weekday() == 6
+                    and not _reading_fields_complete(mapped.get("second_reading")))
+            ):
                 raise ValueError("Liturgy agent returned incomplete or mismatched readings")
     return result
 
