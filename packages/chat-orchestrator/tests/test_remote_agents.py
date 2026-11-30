@@ -175,3 +175,29 @@ async def test_sunday_requires_second_even_with_wrong_day_kind(credentials, monk
     }))
     with pytest.raises(ValueError):
         await tools.request_liturgical_data("mass", "2026-10-11")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mutation", ["blank_section", "missing_section", "wrong_date", "wrong_occasion", "bad_sources"])
+async def test_homily_client_rejects_malformed_or_mismatched_results(credentials, monkeypatch, mutation):
+    homily = {key: {"title": "fixture", "content": "fixture"} for key in
+              ("introduction", "reading_reflection", "practical_application", "conclusion")}
+    homily.update(occasion="mass", liturgical_date="2026-05-19")
+    data = {"homily": homily, "sources": []}
+    if mutation == "blank_section":
+        homily["conclusion"]["content"] = " "
+    elif mutation == "missing_section":
+        homily.pop("conclusion")
+    elif mutation == "wrong_date":
+        homily["liturgical_date"] = "2026-05-20"
+    elif mutation == "wrong_occasion":
+        homily["occasion"] = "marriage"
+    else:
+        data["sources"] = [{"source": "not a string"}]
+    monkeypatch.setattr(remote_agents, "request_agent", AsyncMock(return_value={
+        "status": "success", "data": data,
+    }))
+    with pytest.raises(InvalidAgentResult):
+        await remote_agents.request_homily(URL, {
+            "operation": "generate", "occasion": "mass", "liturgical_data": {"date": "2026-05-19"},
+        }, timeout=2)

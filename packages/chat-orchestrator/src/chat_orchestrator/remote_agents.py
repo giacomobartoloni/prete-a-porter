@@ -39,3 +39,32 @@ async def request_agent(agent_url: str, payload: dict[str, Any], *, timeout: flo
             ))
             async with client:
                 return await send_direct(client, payload)
+
+
+async def request_homily(agent_url: str, payload: dict[str, Any], *, timeout: float) -> dict[str, Any]:
+    """Accept only a complete Homily outcome matching the submitted context."""
+    result = await request_agent(agent_url, payload, timeout=timeout)
+    if result["status"] == "error":
+        if not isinstance(result.get("error"), str) or not result["error"].strip():
+            raise InvalidAgentResult("Invalid homily error result")
+        return result
+    data = result.get("data")
+    homily = data.get("homily") if isinstance(data, dict) else None
+    if not isinstance(homily, dict):
+        raise InvalidAgentResult("Missing structured homily")
+    if (
+        homily.get("occasion") != payload["occasion"]
+        or homily.get("liturgical_date") != payload["liturgical_data"]["date"]
+    ):
+        raise InvalidAgentResult("Homily context does not match the request")
+    for name in ("introduction", "reading_reflection", "practical_application", "conclusion"):
+        section = homily.get(name)
+        if not isinstance(section, dict) or any(
+            not isinstance(section.get(field), str) or not section[field].strip()
+            for field in ("title", "content")
+        ):
+            raise InvalidAgentResult("Incomplete homily section")
+    sources = data.get("sources")
+    if not isinstance(sources, list) or not all(isinstance(source, str) for source in sources):
+        raise InvalidAgentResult("Invalid homily sources")
+    return result

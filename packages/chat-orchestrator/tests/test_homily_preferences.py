@@ -16,7 +16,7 @@ async def test_word_count_and_revision_constraints_reach_specialist_without_retr
         observed.append((url, payload, timeout))
         return {"status": "success", "data": {"homily": "specialist output"}}
 
-    monkeypatch.setattr(remote_agents, "request_agent", client)
+    monkeypatch.setattr(remote_agents, "request_homily", client)
 
     async def full(mapped, occasion):
         return mapped

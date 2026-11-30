@@ -18,6 +18,7 @@ services:
     environment:
       - A2A_LITURGY_URL=http://liturgy-agent:8001
       - A2A_HOMILY_URL=http://homily-agent:8002
+      - HOMILY_REQUEST_TIMEOUT_SECONDS=${HOMILY_REQUEST_TIMEOUT_SECONDS:-110}
       - WS_JWT_SECRET=${WS_JWT_SECRET}
       - ORCHESTRATOR_API_KEY=${ORCHESTRATOR_API_KEY}
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
@@ -85,6 +86,7 @@ services:
     environment:
       - AGENT_CONTRACT_PATH=/app/contracts/homily-agent-contract.json
       - AGENT_URL=http://homily-agent:8002
+      - HOMILY_REQUEST_TIMEOUT_SECONDS=${HOMILY_REQUEST_TIMEOUT_SECONDS:-110}
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
       - A2A_BASIC_AUTH_PASSWORD=${A2A_BASIC_AUTH_PASSWORD:?A2A_BASIC_AUTH_PASSWORD is required}
     networks:

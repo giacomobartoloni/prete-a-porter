@@ -163,3 +163,47 @@ async def test_integral_word_count_and_full_draft_reach_real_model(credentials):
             assert observed[0]["target_word_count"] == 200
             assert type(observed[0]["target_word_count"]) is int
             assert len(observed) == 1
+
+
+@pytest.mark.asyncio
+async def test_tcp_client_disconnect_is_bounded_by_server_deadline(credentials):
+    import socket
+
+    import uvicorn
+
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+    calls = []
+
+    class SlowModel:
+        async def ainvoke(self, messages):
+            calls.append(messages)
+            entered.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        app = create_homily_app(handler_with(SlowModel()), agent_url=url, timeout=0.3)
+        server = uvicorn.Server(uvicorn.Config(app, lifespan="on", log_level="warning"))
+        serving = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            async with asyncio.timeout(3):
+                while not server.started:
+                    await asyncio.sleep(0.01)
+            async with httpx.AsyncClient(base_url=url, auth=AUTH, trust_env=False) as http:
+                pending = asyncio.create_task(call(http))
+                await asyncio.wait_for(entered.wait(), 2)
+                pending.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await pending
+            await asyncio.wait_for(cancelled.wait(), 2)
+            assert len(calls) == 1
+            async with httpx.AsyncClient(base_url=url, auth=AUTH, trust_env=False) as http:
+                assert not await list_tasks(http)
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(serving, 5)
