@@ -27,7 +27,7 @@ from a2a.types import (
     AgentCapabilities, AgentCard, AgentInterface, AgentSkill,
     HTTPAuthSecurityScheme, InvalidParamsError, ListTasksRequest, Message,
     Part, Role, SecurityRequirement, SecurityScheme, SendMessageRequest,
-    StringList, UnsupportedOperationError,
+    StringList, TaskState, UnsupportedOperationError,
 )
 from fastapi import FastAPI, Request, Response
 from google.protobuf.json_format import MessageToDict, ParseDict
@@ -65,8 +65,18 @@ class ProbeExecutor(AgentExecutor):
             raise InvalidParamsError("Missing message")
         request = read_data(context.message)
         operation = request.get("operation")
+        if operation == "raise":
+            # Simulate an uncaught executor error independently of ordinary
+            # domain rejection. The SDK may synthesize a failed Task.
+            raise InvalidParamsError("Injected executor failure")
         if operation not in {"echo", "slow"}:
-            raise InvalidParamsError("Unknown operation")
+            await event_queue.enqueue_event(Message(
+                message_id=uuid4().hex,
+                role=Role.ROLE_AGENT,
+                context_id=context.context_id or "",
+                parts=[data_part({"status": "error", "code": "unknown_operation"})],
+            ))
+            return
         self.calls += 1
         if operation == "slow":
             self.slow_calls += 1
@@ -186,15 +196,48 @@ async def probe(url: str, executor: ProbeExecutor) -> None:
             assert not tasks.tasks, tasks
             print("PASS no listed tasks after 25 direct responses", flush=True)
 
-            # Negative protocol probe uses raw JSON-RPC only to inspect the error.
+            # A domain rejection is a typed direct result, not a wire error.
+            rejected = await send(client, {"operation": "unknown"})
+            assert rejected == {"status": "error", "code": "unknown_operation"}
+            assert executor.calls == 25
+            assert not (await client.list_tasks(ListTasksRequest())).tasks
+            print("PASS domain rejection does not persist a task", flush=True)
+
+            # A malformed protocol request should fail before executor dispatch.
             invalid = await http.post(url + "/", headers={"A2A-Version": "1.0"}, json={
-                "jsonrpc": "2.0", "id": "invalid-probe", "method": "SendMessage",
-                "params": {"message": {"messageId": uuid4().hex, "role": "ROLE_USER",
-                                       "parts": [{"data": {"operation": "unknown"}}]}},
+                "jsonrpc": "2.0", "id": "missing-message", "method": "SendMessage",
+                "params": {},
             })
             assert "error" in invalid.json(), invalid.text
             assert executor.calls == 25
-            print("PASS invalid operation rejected", flush=True)
+            assert not (await client.list_tasks(ListTasksRequest())).tasks
+            print("PASS malformed wire request rejected without a task", flush=True)
+
+            # Explicitly inject an exception in the executor. The v1.3.1
+            # handler can synthesize and persist a failed task even in direct mode.
+            for i in range(2):
+                failure = await http.post(url + "/", headers={"A2A-Version": "1.0"}, json={
+                    "jsonrpc": "2.0", "id": f"failure-{i}", "method": "SendMessage",
+                    "params": {"message": {"messageId": uuid4().hex, "role": "ROLE_USER",
+                                           "parts": [{"data": {"operation": "raise"}}]}},
+                })
+                assert "error" in failure.json(), failure.text
+            assert executor.calls == 25
+            failed_tasks = (await client.list_tasks(ListTasksRequest())).tasks
+            assert len(failed_tasks) == 2, failed_tasks
+            assert all(t.status.state == TaskState.TASK_STATE_FAILED for t in failed_tasks)
+            baseline = {t.id for t in failed_tasks}
+            print("OBSERVATION two executor exceptions persisted two FAILED tasks", flush=True)
+
+            # Connected client receives a typed timeout result; no task created.
+            assert await send(client, {"operation": "slow"}) == {
+                "status": "error", "code": "deadline_exceeded",
+            }
+            assert executor.deadlines == 1
+            assert {t.id for t in (await client.list_tasks(ListTasksRequest())).tasks} == baseline
+            print("PASS connected deadline produces typed domain error, no new task", flush=True)
+            executor.started.clear()
+            executor.stopped.clear()
 
             # Exercise the actual TCP transport, not ASGITransport. Cancel caller
             # after the executor starts and observe whether work survives.
@@ -208,12 +251,12 @@ async def probe(url: str, executor: ProbeExecutor) -> None:
             else:
                 raise AssertionError("Expected cancellation at client")
             await asyncio.wait_for(executor.stopped.wait(), timeout=3)
-            assert executor.slow_calls == 1 and executor.completed_slow == 0
-            print(f"OBSERVATION caller cancellation: server_deadlines={executor.deadlines}; "
+            assert executor.slow_calls == 2 and executor.completed_slow == 0
+            print(f"OBSERVATION caller cancellation: additional_server_deadlines={executor.deadlines - 1}; "
                   "0 means upstream stopped before its own deadline; "
                   "1 means server deadline was needed", flush=True)
-            assert not (await client.list_tasks(ListTasksRequest())).tasks
-            print("PASS bounded server work and no listed task after caller cancellation", flush=True)
+            assert {t.id for t in (await client.list_tasks(ListTasksRequest())).tasks} == baseline
+            print("PASS bounded server work and no additional task after caller cancellation", flush=True)
 
 
 async def main() -> None:
