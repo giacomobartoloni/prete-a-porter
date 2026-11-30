@@ -98,11 +98,11 @@ keeps its own users and conversation history in its own PostgreSQL database
 
 ## 3. Agent-to-Agent (A2A) Protocol
 
-> Migration branch note: Liturgy Agent and its orchestrator calls now use the
-> official A2A 1.0 SDK (JSON-RPC `SendMessage`, structured data and direct Message).
-> Homily still uses the legacy implementation described below. Keep the two
-> service/client pairs aligned; do not deploy this intermediate branch. The
-> remaining legacy documentation is reconciled at the coordinated cutover.
+> Migration branch note: both specialists and their orchestrator calls now use
+> the official A2A 1.0 SDK (JSON-RPC `SendMessage`, structured data and direct Message).
+> Legacy protocol code remains only until P2 cleanup. Do not deploy before
+> the coordinated release gates pass. The remaining legacy documentation below
+> is reconciled in P2.
 
 The protocol is implemented in `packages/a2a-protocol/src/a2a_protocol/` and follows
 the JSON-RPC 2.0 specification over HTTP transport.

@@ -1,94 +1,55 @@
-"""
-End-to-end tests for the Homily Agent A2A protocol.
-"""
+"""Independent live checks of the Homily Agent A2A 1.0 boundary."""
 
-import pytest
 from copy import deepcopy
 
+import httpx
+import pytest
+
 from conftest import MOCK_LITURGICAL_DATA, a2a_post
+from test_liturgy_contract import extract_reply, request_payload
+from models import HomilySuccessContract
 
 
-class TestHomilyAgentPing:
-    def test_ping(self, homily_url):
-        """agent.ping returns pong."""
-        resp = a2a_post(homily_url + "/", json={
-            "jsonrpc": "2.0", "id": "1", "method": "agent.ping", "params": {},
-        })
-        assert resp.status_code == 200
-        assert resp.json()["result"]["status"] == "pong"
+def homily_call(url, operation, params):
+    response = a2a_post(url.rstrip("/") + "/", headers={"A2A-Version": "1.0"},
+                        json=request_payload(operation, params), timeout=120.0)
+    assert response.status_code == 200
+    return extract_reply(response.json())
+
+
+def test_health(homily_url):
+    response = httpx.get(homily_url + "/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "healthy", "agent": "homily_agent"}
 
 
 class TestHomilyAgentGenerate:
-    def test_generate_homily(self, homily_url):
-        """homily.generate returns structured homily with 4 sections."""
-        resp = a2a_post(homily_url + "/", json={
-            "jsonrpc": "2.0", "id": "2", "method": "homily.generate",
-            "params": {
-                "liturgical_data": MOCK_LITURGICAL_DATA,
-                "occasion": "mass",
-                "preferences": {"tone": "conversational", "length": "medium"},
-            },
-        }, timeout=120.0)
-        assert resp.status_code == 200
-        result = resp.json()["result"]
-        assert result["status"] == "success"
-        homily = result["data"]["homily"]
-        expected_sections = ("introduction", "reading_reflection", "practical_application", "conclusion")
-        for section in expected_sections:
-            assert section in homily, f"Missing section: {section}"
-            assert len(homily[section]["content"]) > 20
-
     @pytest.mark.parametrize("occasion", ["mass", "marriage", "baptism", "funeral"])
     def test_generate_homily_occasions(self, homily_url, occasion):
-        """homily.generate works for all occasion types."""
         data = deepcopy(MOCK_LITURGICAL_DATA)
         data["occasion"] = data["metadata"]["occasion"] = occasion
-        resp = a2a_post(homily_url + "/", json={
-            "jsonrpc": "2.0", "id": "3", "method": "homily.generate",
-            "params": {"liturgical_data": data, "occasion": occasion},
-        }, timeout=120.0)
-        assert resp.status_code == 200
-        assert resp.json()["result"]["status"] == "success"
+        result = HomilySuccessContract.model_validate(homily_call(homily_url, "generate", {
+            "liturgical_data": data, "occasion": occasion,
+            "preferences": {"target_word_count": 200, "tone": "conversational"},
+        }))
+        assert result.data.homily.occasion == occasion
+        assert result.data.homily.liturgical_date == data["date"]
+        assert len(result.data.homily.introduction.content) > 20
 
     def test_generate_homily_missing_data(self, homily_url):
-        """homily.generate without liturgical_data returns error."""
-        resp = a2a_post(homily_url + "/", json={
-            "jsonrpc": "2.0", "id": "4", "method": "homily.generate",
-            "params": {"occasion": "mass"},
-        })
-        assert resp.status_code == 200
-        assert "error" in resp.json()
+        assert homily_call(homily_url, "generate", {"occasion": "mass"}) == {
+            "status": "error", "error": "invalid_request",
+        }
 
 
-class TestHomilyAgentRefine:
-    def test_refine_homily(self, homily_url):
-        """homily.refine accepts existing draft and returns refined version."""
-        resp = a2a_post(homily_url + "/", json={
-            "jsonrpc": "2.0", "id": "5", "method": "homily.refine",
-            "params": {
-                "liturgical_data": MOCK_LITURGICAL_DATA,
-                "occasion": "mass",
-                "existing_draft": "Brothers and sisters, today we reflect on the Gospel...",
-            },
-        }, timeout=120.0)
-        assert resp.status_code == 200
-        assert resp.json()["result"]["status"] == "success"
-
-
-class TestHomilyAgentAdjustTone:
-    def test_adjust_tone(self, homily_url):
-        """homily.adjust_tone returns homily with adjusted tone."""
-        resp = a2a_post(homily_url + "/", json={
-            "jsonrpc": "2.0", "id": "6", "method": "homily.adjust_tone",
-            "params": {
-                "liturgical_data": MOCK_LITURGICAL_DATA,
-                "occasion": "mass",
-                "existing_draft": "Brothers and sisters, today we reflect on the Gospel...",
-                "preferences": {"tone": "celebratory"},
-            },
-        }, timeout=120.0)
-        assert resp.status_code == 200
-        assert resp.json()["result"]["status"] == "success"
+@pytest.mark.parametrize("operation", ["refine", "adjust_tone"])
+def test_full_draft_revision(homily_url, operation):
+    result = HomilySuccessContract.model_validate(homily_call(homily_url, operation, {
+        "liturgical_data": MOCK_LITURGICAL_DATA, "occasion": "mass",
+        "existing_draft": "Full existing draft for the fixture.",
+        "preferences": {"target_word_count": 200, "tone": "celebratory"},
+    }))
+    assert result.data.homily.liturgical_date == MOCK_LITURGICAL_DATA["date"]
 
 
 class TestHomilyAgentErrors:
@@ -96,20 +57,24 @@ class TestHomilyAgentErrors:
     def test_explicit_occasion_conflict(self, homily_url, data_occasion):
         data = deepcopy(MOCK_LITURGICAL_DATA)
         data["occasion"] = data_occasion
-        response = a2a_post(homily_url + "/", json={
-            "jsonrpc": "2.0", "id": "conflict", "method": "homily.generate",
-            "params": {"occasion": "marriage", "liturgical_data": data},
-        })
-        assert response.status_code == 200
-        error = response.json()["error"]
-        assert error["code"] == -32603
-        assert error["message"] == "Internal error"
-        assert error["data"]["error_id"]
+        assert homily_call(homily_url, "generate", {"occasion": "marriage", "liturgical_data": data}) == {
+            "status": "error", "error": "invalid_request",
+        }
 
-    def test_unknown_method(self, homily_url):
-        """Unknown method returns error."""
-        resp = a2a_post(homily_url + "/", json={
-            "jsonrpc": "2.0", "id": "7", "method": "nonexistent.method", "params": {},
-        })
-        assert resp.status_code == 200
-        assert "error" in resp.json()
+    @pytest.mark.parametrize("count", [True, 200.5, 49, 3001])
+    def test_bad_word_count(self, homily_url, count):
+        assert homily_call(homily_url, "generate", {
+            "liturgical_data": MOCK_LITURGICAL_DATA, "preferences": {"target_word_count": count},
+        }) == {"status": "error", "error": "invalid_request"}
+
+    def test_incomplete_sunday_rejected(self, homily_url):
+        data = deepcopy(MOCK_LITURGICAL_DATA)
+        data["date"] = data["metadata"]["date"] = "2026-10-11"
+        assert homily_call(homily_url, "generate", {"liturgical_data": data}) == {
+            "status": "error", "error": "invalid_request",
+        }
+
+    def test_unknown_operation(self, homily_url):
+        assert homily_call(homily_url, "unknown", {}) == {
+            "status": "error", "error": "invalid_request",
+        }

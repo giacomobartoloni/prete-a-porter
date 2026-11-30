@@ -45,7 +45,7 @@ def test_daily_consumer_rejects_incomplete_or_obsolete_shape(mutation):
 def test_homily_consumer_rejects_obsolete_or_blank_shape(mutation):
     from test_homily_contract import load_contract
 
-    method = next(m for m in load_contract()["methods"] if m["name"] == "homily.generate")
+    method = next(m for m in load_contract()["operations"] if m["name"] == "generate")
     payload = deepcopy(method["examples"]["response"]["result"])
     HomilySuccessContract.model_validate(payload)
     if mutation == "object_sources":
@@ -66,11 +66,11 @@ def test_definition_guards_reject_false_error_promises(monkeypatch, agent, drift
 
     module = liturgy_tests if agent == "liturgy" else homily_tests
     contract = deepcopy(module.load_contract())
-    name = "get_readings" if agent == "liturgy" else "homily.generate"
+    name = "get_readings" if agent == "liturgy" else "generate"
     if drift == "code_table":
-        contract["error_codes"]["-32099" if agent == "liturgy" else "-32602"] = "Invalid params"
+        contract["error_codes"]["-32099"] = "Invalid params"
     else:
-        method = next(m for m in contract["operations" if agent == "liturgy" else "methods"] if m["name"] == name)
+        method = next(m for m in contract["operations"] if m["name"] == name)
         method["errors"][0]["code"] = -32602
     monkeypatch.setattr(module, "load_contract", lambda: contract)
     suite = liturgy_tests.TestContractCompliance() if agent == "liturgy" else homily_tests.TestHomilyContractDefinition()
