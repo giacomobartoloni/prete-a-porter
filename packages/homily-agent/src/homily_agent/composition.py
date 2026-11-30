@@ -176,7 +176,7 @@ def _fit_complete_sentences(draft: Draft, maximum: int, minimum: int) -> Draft:
     return edited
 
 
-def compose(llm: Any, request: dict) -> tuple[GeneratedHomily, list[str]]:
+async def compose(llm: Any, request: dict) -> tuple[GeneratedHomily, list[str]]:
     """Invoke at most twice; fit valid oversized prose by complete sentences only."""
     payload = dict(request)
     payload["word_count_range"] = {
@@ -218,7 +218,7 @@ def compose(llm: Any, request: dict) -> tuple[GeneratedHomily, list[str]]:
                 )
             )
         try:
-            response = llm.invoke(messages)
+            response = await llm.ainvoke(messages)
         except Exception as error:
             logger.warning("Homily model request failed (%s)", type(error).__name__)
             raise RuntimeError("The homily model is unavailable. Please try again later.") from None

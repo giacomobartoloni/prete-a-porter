@@ -10,7 +10,7 @@ from homily_agent.composition import SECTION_NAMES
 class FixtureHomilyModel:
     """Exercise request parsing and graph transport without external LLM access."""
 
-    def invoke(self, messages):
+    async def ainvoke(self, messages):
         request = json.loads(messages[-1].content)
         count = request["target_word_count"]
         payload = {}

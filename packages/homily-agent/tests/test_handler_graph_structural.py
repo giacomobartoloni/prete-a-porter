@@ -58,7 +58,7 @@ class _StubGenerator(HomilyGenerator):
         super().__init__(retrieval_service=MagicMock(spec=RetrievalService))
         self._homily = homily
 
-    def generate(self, *args, **kwargs):
+    async def generate(self, *args, **kwargs):
         if self._homily is None:
             return None, []  # type: ignore[return-value]
         return self._homily, ["stub-source"]
@@ -156,7 +156,7 @@ async def test_handler_accepts_coherent_or_absent_ritual_occasions(intent, neste
 @pytest.mark.asyncio
 @pytest.mark.parametrize("intent", ["generate", "refine", "adjust"])
 async def test_original_generator_error_survives_graph_validation(monkeypatch, intent):
-    def fail_generation(*args, **kwargs):
+    async def fail_generation(*args, **kwargs):
         raise RuntimeError("UNIQUE_ORIGINAL_GENERATOR_FAILURE")
 
     monkeypatch.setattr(_StubGenerator, "generate", fail_generation)

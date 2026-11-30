@@ -411,28 +411,6 @@ def calculate_date(query: str) -> str:
     return f"Could not parse date query: '{query}'. Today is {now.strftime('%A, %B %d, %Y')}."
 
 
-def _get_auth_config() -> Dict[str, Any]:
-    return {
-        "auth_username": os.environ.get("A2A_BASIC_AUTH_USERNAME"),
-        "auth_password": os.environ.get("A2A_BASIC_AUTH_PASSWORD"),
-    }
-
-
-def _get_homily_transport_config() -> Dict[str, Any]:
-    """
-    Get A2A transport configuration for homily agent from environment.
-    
-    Returns:
-        Dictionary with agent_url for HTTP transport
-    """
-    config = {
-        "agent_url": os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
-        "retries": 1,
-    }
-    config.update(_get_auth_config())
-    return config
-
-
 def _today_iso() -> str:
     """Get current date in YYYY-MM-DD format."""
     return datetime.now().strftime("%Y-%m-%d")
@@ -715,9 +693,7 @@ async def request_homily_generation(
     Raises:
         RuntimeError: If A2A communication fails
     """
-    from a2a_protocol import a2a_client
-
-    config = _get_homily_transport_config()
+    from chat_orchestrator.remote_agents import request_agent
     raw_occasions = _explicit_occasions_from_payload(liturgical_data or {})
     try:
         occasion = resolve_request_occasion(occasion, *raw_occasions)
@@ -745,17 +721,16 @@ async def request_homily_generation(
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
 
     mapped.pop("_sunday_or_weekday", None)
-    async with a2a_client(**config) as client:
-        result = await client.call_agent_method(
-            method="homily.generate",
-            params={
-                "liturgical_data": mapped,
-                "occasion": occasion,
-                "preferences": preferences or {},
-            },
-            timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
-        )
-        return result
+    return await request_agent(
+        os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
+        {"operation": "generate",
+            "liturgical_data": mapped,
+            "occasion": occasion,
+            "preferences": preferences or {},
+        },
+        timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
+    )
+
 
 
 async def request_homily_refinement(
@@ -776,9 +751,7 @@ async def request_homily_refinement(
     Returns:
         Dictionary with refined homily
     """
-    from a2a_protocol import a2a_client
-
-    config = _get_homily_transport_config()
+    from chat_orchestrator.remote_agents import request_agent
     if not liturgical_data:
         logger.error("Missing liturgical data for homily refinement")
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
@@ -807,18 +780,17 @@ async def request_homily_refinement(
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
 
     mapped.pop("_sunday_or_weekday", None)
-    async with a2a_client(**config) as client:
-        result = await client.call_agent_method(
-            method="homily.refine",
-            params={
-                "liturgical_data": mapped,
-                "occasion": occasion,
-                "preferences": preferences or {},
-                "existing_draft": existing_draft,
-            },
-            timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
-        )
-        return result
+    return await request_agent(
+        os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
+        {"operation": "refine",
+            "liturgical_data": mapped,
+            "occasion": occasion,
+            "preferences": preferences or {},
+            "existing_draft": existing_draft,
+        },
+        timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
+    )
+
 
 
 @tool

@@ -40,9 +40,9 @@ RUN uv sync --frozen
 EXPOSE 8002
 
 # Health check for HTTP endpoint
-# Uses JSON-RPC 2.0 ping method with uv run to access venv
+# Public health endpoint; no credentials required.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD uv run python -c "import httpx; r = httpx.post('http://localhost:8002/a2a', json={'jsonrpc': '2.0', 'id': 'health', 'method': 'agent.ping', 'params': {}}, timeout=5.0); exit(0 if r.status_code == 200 and r.json().get('result', {}).get('status') == 'pong' else 1)"
+    CMD uv run python -c "import httpx; r = httpx.get('http://localhost:8002/health', timeout=5.0); exit(0 if r.status_code == 200 else 1)"
 
 # Set entry point for HTTP server
 ENTRYPOINT ["uv", "run", "python", "-m", "homily_agent.main", "--port", "8002"]

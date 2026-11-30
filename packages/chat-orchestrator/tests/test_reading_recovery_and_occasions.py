@@ -52,17 +52,12 @@ async def test_sunday_second_recovery_before_homily(monkeypatch, tool_name, reco
         recovered.append((occasion, date))
         return {"data": fetched}
 
-    class Client:
-        async def call_agent_method(self, **kwargs):
-            dispatched.append(kwargs["params"]["liturgical_data"])
-            return {"status": "success"}
-
-    @asynccontextmanager
-    async def client(**kwargs):
-        yield Client()
+    async def client(url, payload, **kwargs):
+        dispatched.append(payload["liturgical_data"])
+        return {"status": "success"}
 
     monkeypatch.setattr(tools, "request_liturgical_data", fetch)
-    monkeypatch.setattr("a2a_protocol.a2a_client", client)
+    monkeypatch.setattr("chat_orchestrator.remote_agents.request_agent", client)
     if tool_name == "generation":
         result = await tools.request_homily_generation({"data": payload}, "mass")
     else:
@@ -97,17 +92,12 @@ async def test_partial_metadata_preserves_day_kind(monkeypatch, tool_name, kind,
         recovered.append(args)
         return {"data": fetched}
 
-    class Client:
-        async def call_agent_method(self, **kwargs):
-            dispatched.append(kwargs["params"]["liturgical_data"])
-            return {"status": "success"}
-
-    @asynccontextmanager
-    async def client(**kwargs):
-        yield Client()
+    async def client(url, payload, **kwargs):
+        dispatched.append(payload["liturgical_data"])
+        return {"status": "success"}
 
     monkeypatch.setattr(tools, "request_liturgical_data", fetch)
-    monkeypatch.setattr("a2a_protocol.a2a_client", client)
+    monkeypatch.setattr("chat_orchestrator.remote_agents.request_agent", client)
     wrapper = getattr(tools, f"request_homily_{tool_name}")
     result = await wrapper({"data": payload}, "mass")
     assert bool(recovered) == (kind == "Sunday")
@@ -272,7 +262,7 @@ async def test_generation_rejects_unresolved_required_text(monkeypatch):
     def boom_client(**kwargs):
         raise AssertionError("homily agent must not be called")
 
-    monkeypatch.setattr("a2a_protocol.a2a_client", boom_client)
+    monkeypatch.setattr("chat_orchestrator.remote_agents.request_agent", boom_client)
     result = await tools.request_homily_generation(payload, "mass")
     assert "error" in result
 
@@ -319,7 +309,7 @@ async def test_incomplete_metadata_occasion_conflict_rejects_before_homily(
     def boom_client(**kwargs):
         raise AssertionError("homily agent must not be called")
 
-    monkeypatch.setattr("a2a_protocol.a2a_client", boom_client)
+    monkeypatch.setattr("chat_orchestrator.remote_agents.request_agent", boom_client)
 
     if tool_name == "generation":
         result = await tools.request_homily_generation(payload, "mass")
@@ -338,7 +328,7 @@ async def test_unknown_nested_occasion_rejects_both_wrappers(monkeypatch, wrappe
     base = _weekday_complete()
     base["metadata"] = {"occasion": "vespers"}
     payload = {"data": base} if wrapper == "wrapped" else base
-    monkeypatch.setattr("a2a_protocol.a2a_client", lambda **kwargs: (_ for _ in ()).throw(AssertionError()))
+    monkeypatch.setattr("chat_orchestrator.remote_agents.request_agent", lambda **kwargs: (_ for _ in ()).throw(AssertionError()))
 
     if tool_name == "generation":
         result = await tools.request_homily_generation(payload, "mass")
@@ -409,7 +399,7 @@ async def test_whitespace_reference_rejects_without_homily_call(
     def boom_client(**kwargs):
         raise AssertionError("homily agent must not be called on blank reference")
 
-    monkeypatch.setattr("a2a_protocol.a2a_client", boom_client)
+    monkeypatch.setattr("chat_orchestrator.remote_agents.request_agent", boom_client)
 
     if tool_name == "generation":
         result = await tools.request_homily_generation(payload, "mass")
@@ -485,7 +475,7 @@ async def test_all_explicit_occasions_validated_not_first_wins(
         async def __aexit__(self, *args):
             return False
 
-    monkeypatch.setattr("a2a_protocol.a2a_client", lambda **kwargs: _Boom())
+    monkeypatch.setattr("chat_orchestrator.remote_agents.request_agent", lambda **kwargs: _Boom())
 
     if tool_name == "generation":
         result = await tools.request_homily_generation(payload, "mass")
@@ -528,7 +518,7 @@ async def test_invalid_present_reading_ref_rejects_without_substitution(
         async def __aexit__(self, *args):
             return False
 
-    monkeypatch.setattr("a2a_protocol.a2a_client", lambda **kwargs: _Boom())
+    monkeypatch.setattr("chat_orchestrator.remote_agents.request_agent", lambda **kwargs: _Boom())
 
     base = _weekday_complete()
     base["gospel"] = bad_gospel

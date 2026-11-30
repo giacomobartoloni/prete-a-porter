@@ -4,7 +4,9 @@ LangGraph state machine for Homily Agent.
 Defines the graph structure and nodes for homily generation workflow.
 """
 
+import asyncio
 import logging
+from functools import partial
 from typing import TypedDict
 from langgraph.graph import StateGraph, END
 from .state import HomilyAgentState
@@ -42,9 +44,9 @@ def create_homily_graph(
     workflow = StateGraph(GraphState)
     
     workflow.add_node("parse", lambda state: _parse_node(state, agent))
-    workflow.add_node("generate", lambda state: _generate_node(state, agent))
-    workflow.add_node("refine", lambda state: _refine_node(state, agent))
-    workflow.add_node("adjust", lambda state: _adjust_node(state, agent))
+    workflow.add_node("generate", partial(_generate_node, agent=agent))
+    workflow.add_node("refine", partial(_refine_node, agent=agent))
+    workflow.add_node("adjust", partial(_adjust_node, agent=agent))
     workflow.add_node("validate", lambda state: _validate_node(state, agent))
     workflow.add_node("format", lambda state: _format_node(state, agent))
     
@@ -81,10 +83,10 @@ def _parse_node(state: GraphState, agent: HomilyAgent) -> GraphState:
     return state
 
 
-def _generate_node(state: GraphState, agent: HomilyAgent) -> GraphState:
+async def _generate_node(state: GraphState, agent: HomilyAgent) -> GraphState:
     """Generate homily node."""
     homily_state = state["homily_state"]
-    updates = agent.generate_homily(homily_state)
+    updates = await agent.generate_homily(homily_state)
     
     for key, value in updates.items():
         setattr(homily_state, key, value)
@@ -92,10 +94,10 @@ def _generate_node(state: GraphState, agent: HomilyAgent) -> GraphState:
     return state
 
 
-def _refine_node(state: GraphState, agent: HomilyAgent) -> GraphState:
+async def _refine_node(state: GraphState, agent: HomilyAgent) -> GraphState:
     """Refine homily node."""
     homily_state = state["homily_state"]
-    updates = agent.refine_homily(homily_state)
+    updates = await agent.refine_homily(homily_state)
     
     for key, value in updates.items():
         setattr(homily_state, key, value)
@@ -103,10 +105,10 @@ def _refine_node(state: GraphState, agent: HomilyAgent) -> GraphState:
     return state
 
 
-def _adjust_node(state: GraphState, agent: HomilyAgent) -> GraphState:
+async def _adjust_node(state: GraphState, agent: HomilyAgent) -> GraphState:
     """Adjust tone node."""
     homily_state = state["homily_state"]
-    updates = agent.adjust_tone(homily_state)
+    updates = await agent.adjust_tone(homily_state)
     
     for key, value in updates.items():
         setattr(homily_state, key, value)
@@ -187,7 +189,7 @@ def run_homily_generation(
     
     graph = create_homily_graph(retrieval_service)
     
-    final_state = graph.invoke(graph_state)
+    final_state = asyncio.run(graph.ainvoke(graph_state))
     
     homily_state = final_state["homily_state"]
     

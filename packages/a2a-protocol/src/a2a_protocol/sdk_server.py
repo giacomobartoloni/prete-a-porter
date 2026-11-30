@@ -1,5 +1,6 @@
 """Compose the official A2A server with the application's security policy."""
 
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from hmac import compare_digest
 
@@ -20,6 +21,7 @@ from a2a_protocol.server import resolve_basic_auth_credentials
 def create_sdk_app(
     *, executor: AgentExecutor, name: str, description: str,
     agent_url: str, skills: list[AgentSkill],
+    on_close: Callable[[], Awaitable[None]] | None = None,
 ) -> FastAPI:
     """Expose one standard binding, bounded retention and fail-closed Basic Auth."""
     username, password = resolve_basic_auth_credentials()
@@ -46,7 +48,11 @@ def create_sdk_app(
         try:
             yield
         finally:
-            await handler.aclose()
+            try:
+                await handler.aclose()
+            finally:
+                if on_close is not None:
+                    await on_close()
 
     app = FastAPI(title=name, lifespan=lifespan)
     if username is not None and password is not None:
