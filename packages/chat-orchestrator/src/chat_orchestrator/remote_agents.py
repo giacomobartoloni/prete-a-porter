@@ -8,6 +8,7 @@ from a2a.client import A2ACardResolver, ClientConfig, create_client
 
 from prete_agent_support.sdk_messages import InvalidAgentResult, send_direct
 from prete_agent_support.auth import resolve_basic_auth_credentials
+from prete_agent_support.tls import client_tls_context
 
 
 async def request_agent(agent_url: str, payload: dict[str, Any], *, timeout: float) -> dict[str, Any]:
@@ -23,6 +24,7 @@ async def request_agent(agent_url: str, payload: dict[str, Any], *, timeout: flo
     async with asyncio.timeout(timeout):
         async with httpx.AsyncClient(
             auth=auth, timeout=timeout, follow_redirects=False, trust_env=False,
+            verify=client_tls_context(str(base)),
         ) as http:
             card = await A2ACardResolver(http, str(base)).get_agent_card()
             if len(card.supported_interfaces) != 1:

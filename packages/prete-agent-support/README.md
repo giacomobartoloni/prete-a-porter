@@ -8,6 +8,7 @@ Agent-to-Agent protocol. The official `a2a-sdk[fastapi]==1.3.1` owns the A2A
 - `sdk_server.py`: compose SDK routes, app lifespan, authentication and health.
 - `sdk_messages.py`: native structured data parts and direct-message outcome checks.
 - `retention.py`: bounded terminal task snapshots over the SDK's in-memory store.
+- `tls.py`: explicit certificate configuration and verified private CA trust.
 - `llm.py`: shared provider configuration; optional Anthropic, Google and OpenAI extras.
 
 Domain validation and agent execution stay in each specialist. The supervisor

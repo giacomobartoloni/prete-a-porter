@@ -13,6 +13,8 @@ from typing import Any, Dict, Literal, Optional
 
 import uvicorn
 
+from prete_agent_support.tls import server_tls_options
+
 from .blocking import run_blocking
 from .sdk import create_homily_app
 
@@ -180,11 +182,13 @@ class HomilyAgentHandler:
 
 async def serve_http(host: str = "0.0.0.0", port: int = 8002):
     """Serve the specialist over the official A2A SDK."""
+    agent_url = os.getenv("AGENT_URL") or f"http://localhost:{port}"
+    tls = server_tls_options(agent_url)
     app = create_homily_app(
         HomilyAgentHandler(),
-        agent_url=os.getenv("AGENT_URL") or f"http://localhost:{port}",
+        agent_url=agent_url,
     )
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port))
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, **tls))
     await server.serve()
 
 

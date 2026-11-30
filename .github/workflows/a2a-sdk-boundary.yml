@@ -59,7 +59,41 @@ jobs:
       - name: Check legacy stack is not shipped
         run: |
           test ! -e packages/a2a-protocol
-          if git grep -nE 'a2a_protocol|a2a-protocol|call_agent_method|AGENT_CONTRACT_PATH' -- packages contracts .github deploy docker-compose.yml ':!*.md' ':!*.json' ':!*.lock'; then
+          if git grep -nE 'a2a_protocol|a2a-protocol|call_agent_method|AGENT_CONTRACT_PATH' -- packages contracts .github deploy docker-compose.yml ':!*.md' ':!*.json' ':!*.lock' ':!.github/workflows/a2a-sdk-boundary.yml'; then
             echo "Legacy runtime or packaging reference detected"
             exit 1
           fi
+
+  container-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [chat-orchestrator, liturgy-agent, homily-agent, prete-chat]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build affected image (no publish)
+        run: docker build -f packages/${{ matrix.package }}/Dockerfile -t prete-ci:${{ matrix.package }} .
+      - name: Verify installed packages
+        run: |
+          docker run --rm --entrypoint uv prete-ci:${{ matrix.package }} run --frozen python -c "import prete_agent_support, a2a; import importlib.util; assert importlib.util.find_spec('a2a_protocol') is None"
+  compose-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate base and TLS overlay structure
+        env:
+          A2A_BASIC_AUTH_USERNAME: fixture
+          A2A_BASIC_AUTH_PASSWORD: fixture-password
+          A2A_TLS_DIR: /tmp/fixture-tls
+          WS_JWT_SECRET: fixture-jwt
+          ORCHESTRATOR_API_KEY: fixture-orchestrator
+          AUTH_SECRET: fixture-auth
+          POSTGRES_PASSWORD: fixture-postgres
+          CHAINLIT_AUTH_SECRET: fixture-chainlit
+          PRETE_CHAT_DB_PASSWORD: fixture-db
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml config --quiet
+          docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/chainlit/docker-compose.chainlit.yml -f deploy/chainlit/docker-compose.chainlit.a2a-tls.yml config --quiet

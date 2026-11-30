@@ -24,6 +24,8 @@ from .graph import create_liturgy_agent_graph
 
 import uvicorn
 
+from prete_agent_support.tls import server_tls_options
+
 from prete_agent_support import create_llm
 from .sdk import LiturgyRequestError, create_liturgy_app
 
@@ -274,11 +276,13 @@ class LiturgyAgentHandler:
 
 async def serve_http(host: str = "0.0.0.0", port: int = 8001):
     """Serve the specialist over the official A2A SDK."""
+    agent_url = os.getenv("AGENT_URL") or f"http://localhost:{port}"
+    tls = server_tls_options(agent_url)
     app = create_liturgy_app(
         LiturgyAgentHandler(),
-        agent_url=os.getenv("AGENT_URL") or f"http://localhost:{port}",
+        agent_url=agent_url,
     )
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port))
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, **tls))
     await server.serve()
 
 

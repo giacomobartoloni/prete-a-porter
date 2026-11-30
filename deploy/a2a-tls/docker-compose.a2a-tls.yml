@@ -1,0 +1,32 @@
+# Production transport overlay; operator provisions certificates out of band.
+# Use with the root docker-compose.yml. Never commit the private keys.
+services:
+  chat-orchestrator:
+    environment:
+      A2A_LITURGY_URL: https://liturgy-agent:8001
+      A2A_HOMILY_URL: https://homily-agent:8002
+      A2A_TLS_CA_FILE: /run/a2a-tls/ca.crt
+    volumes:
+      - "${A2A_TLS_DIR:?A2A_TLS_DIR is required}/ca.crt:/run/a2a-tls/ca.crt:ro"
+  liturgy-agent:
+    environment:
+      AGENT_URL: https://liturgy-agent:8001
+      A2A_TLS_CERT_FILE: /run/a2a-tls/server.crt
+      A2A_TLS_KEY_FILE: /run/a2a-tls/server.key
+    volumes:
+      - "${A2A_TLS_DIR:?A2A_TLS_DIR is required}/ca.crt:/run/a2a-tls/ca.crt:ro"
+      - "${A2A_TLS_DIR:?A2A_TLS_DIR is required}/liturgy.crt:/run/a2a-tls/server.crt:ro"
+      - "${A2A_TLS_DIR:?A2A_TLS_DIR is required}/liturgy.key:/run/a2a-tls/server.key:ro"
+    healthcheck:
+      test: ["CMD", "uv", "run", "--frozen", "python", "-c", "import ssl,httpx; exit(0 if httpx.get('https://liturgy-agent:8001/health', verify=ssl.create_default_context(cafile='/run/a2a-tls/ca.crt'), trust_env=False, timeout=5.0).status_code == 200 else 1)"]
+  homily-agent:
+    environment:
+      AGENT_URL: https://homily-agent:8002
+      A2A_TLS_CERT_FILE: /run/a2a-tls/server.crt
+      A2A_TLS_KEY_FILE: /run/a2a-tls/server.key
+    volumes:
+      - "${A2A_TLS_DIR:?A2A_TLS_DIR is required}/ca.crt:/run/a2a-tls/ca.crt:ro"
+      - "${A2A_TLS_DIR:?A2A_TLS_DIR is required}/homily.crt:/run/a2a-tls/server.crt:ro"
+      - "${A2A_TLS_DIR:?A2A_TLS_DIR is required}/homily.key:/run/a2a-tls/server.key:ro"
+    healthcheck:
+      test: ["CMD", "uv", "run", "--frozen", "python", "-c", "import ssl,httpx; exit(0 if httpx.get('https://homily-agent:8002/health', verify=ssl.create_default_context(cafile='/run/a2a-tls/ca.crt'), trust_env=False, timeout=5.0).status_code == 200 else 1)"]

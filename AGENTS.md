@@ -173,8 +173,8 @@ redirects and any card interface differing from the configured root URL.
 The public health endpoint is exempt. The base Compose configuration uses
 cleartext HTTP on the bridge and loopback host bindings; this is a development
 configuration, not a conformant production transport. A2A 1.0 section 7.1
-requires encrypted production communication. See ADR-010 for the release
-gate and certificate/trust boundary. The existing public Caddy TLS termination
+requires encrypted production communication. Use the [TLS Compose overlay](deploy/a2a-tls/README.md) with operator-provisioned
+certificates and verified client trust. See ADR-010 for the release gate. The existing public Caddy TLS termination
 does not encrypt internal A2A requests.
 
 ---

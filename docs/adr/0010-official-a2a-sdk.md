@@ -65,8 +65,11 @@ terminates browser traffic; the base Compose bridge uses cleartext Basic Auth
 and is not a conformant production A2A transport. Loopback host port bindings
 reduce exposure but do not encrypt the Docker bridge. Deploy only with verified
 HTTPS between the supervisor (including the native UI) and specialists.
-Do not claim production conformance without cert provisioning/trust validation
-and a deployment review. No access to actual production runtime was used.
+Use the [TLS Compose overlay](../../deploy/a2a-tls/README.md): direct Uvicorn
+TLS and explicit private CA verification through HTTPX. No new service or
+insecure verification bypass. The native UI has a corresponding overlay.
+Do not claim production conformance without actual certificate provisioning,
+trust validation and a deployment review. No access to actual production runtime was used.
 
 ## Verification and rollback
 

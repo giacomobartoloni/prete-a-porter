@@ -256,7 +256,8 @@ so both ingestion and retrieval use the same embedding function.
 
 Export the complete `A2A_BASIC_AUTH_USERNAME` / `A2A_BASIC_AUTH_PASSWORD` pair.
 These examples target local development; production A2A requires HTTPS with
-verified server certificates (see [ADR-010](docs/adr/0010-official-a2a-sdk.md)).
+verified server certificates. Use the [TLS Compose overlay](deploy/a2a-tls/README.md)
+and review [ADR-010](docs/adr/0010-official-a2a-sdk.md) before release.
 
 ```bash
 curl -fsS http://localhost:8001/health

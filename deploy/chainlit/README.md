@@ -178,3 +178,8 @@ docker compose -f docker-compose.yml -f deploy/chainlit/docker-compose.chainlit.
 Conversation content and feedback live in this database and in any backups;
 deleting a thread from the UI cascades to its steps, elements and feedback rows.
 Retention is an owner decision (plan §29).
+
+
+For production A2A HTTPS, include the [native UI TLS overlay](../a2a-tls/README.md)
+with the base agent TLS overlay. The native UI calls the agents directly and
+must receive the same trusted CA and HTTPS endpoint configuration.
