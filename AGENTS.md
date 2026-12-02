@@ -101,7 +101,7 @@ overlay); their accounts and history are not migrated into Chainlit.
 | PostgreSQL (frontend) + SQLite (agents) | Prisma ORM + local agent caching | Schema must be relational for frontend |
 | HTTP-only transport | Microservices deployment | No stdio/gRPC transport implemented |
 | Basic Auth for A2A | Inter-agent security | Credentials shared via A2A_BASIC_AUTH env vars |
-| Client shells are replaceable | Avoid UI lock-in and duplicated product work | Shells consume only the OpenAI-compatible `/v1/*` API; no shell code imports orchestrator internals |
+| Client shells are replaceable | Avoid UI lock-in and duplicated product work | OpenAI-compatible shells use `/v1/*`; the supported Chainlit UI imports `chat_orchestrator.application` in-process. Other shells do not import orchestrator internals |
 
 ---
 

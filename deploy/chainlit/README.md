@@ -48,14 +48,33 @@ to v0.11.4; upgrades are independent of this cutover.
 The commands below are an operator runbook, not an automated migration. Schedule
 a maintenance window and notify users that old accounts and chats remain in their
 original client. Do not assume that changing Compose profiles stops containers
-already running. Use the same Compose project name and project directory as the
-existing deployment throughout; otherwise named volumes may appear empty.
+already running. Keep the same Compose project name and deployment directory so
+named volumes and relative agent-data bind mounts continue to point at the
+existing stores. Use each revision's own Compose file list: the old list is used
+to stop the old services, the candidate list to start the new stack, and the old
+list again for rollback. Do not pass an overlay deleted from the candidate
+revision to its Compose commands. If the candidate is in a separate checkout,
+pass its Compose files while setting `--project-directory` and `--env-file` to
+the existing deployment directory.
 
 ### Before switching
 
 1. Record the current Git revision, effective Compose file list, project name,
-   Caddyfile, and running image IDs/digests. Preserve the previous release images
-   (including OpenWebUI) under immutable rollback tags or in an image archive.
+   Caddyfile, and running image IDs/digests. Export that exact project name as
+   `COMPOSE_PROJECT_NAME` for every command in this runbook, including commands
+   run from a candidate checkout with a different directory name. Confirm the
+   existing project with `docker compose ls`, then record its volumes with
+   `docker volume ls --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"`;
+   Compose prefixes named volumes with the project name, so changing it selects
+   empty stores. For example, replace the value below with the name shown by
+   `docker compose ls` before running the remaining commands:
+
+   ```bash
+   export COMPOSE_PROJECT_NAME=recorded-project-name
+   ```
+
+   Preserve the previous release images (including OpenWebUI) under immutable
+   rollback tags or in an image archive.
    Securely back up the runtime environment and any operator overrides; never
    print or commit credentials. Ensure the original revision and configuration
    can be restored. Do not overwrite or reset a dirty checkout.
@@ -75,17 +94,48 @@ existing deployment throughout; otherwise named volumes may appear empty.
    credentials, the exact production callback and the explicit invitation list
    (see below). Ensure at least one authorized account can sign in.
 4. In a clean checkout of the candidate revision, validate the Compose model
-   with `docker compose config --quiet`; build the candidate images or obtain
-   the exact tested release images before switching. For registry deployments
-   use a tested immutable IMAGE_TAG (not a stale cached latest image).
-   Keep the same project identity when returning to the deployment directory.
-   Confirm that DNS/TLS and rollback backups are ready.
+   with `docker compose config --quiet`. For a source build, pull the external
+   images and build every service image before switching:
+
+   ```bash
+   docker compose pull
+   docker compose build
+   ```
+
+   For a registry deployment, set `IMAGE_TAG` in the ignored `.env` to the
+   tested immutable release tag. The repository publishing workflow currently
+   emits `sha-<short-commit>` tags for manually dispatched builds; it does not
+   emit a full commit-SHA tag. Set `PULL_POLICY=always` and pull the candidate
+   stack:
+
+   ```bash
+   docker compose pull
+   ```
+
+   `docker compose images` lists images referenced by created containers, so
+   it does not verify a pre-start pull. Instead, list the candidate model's
+   image references and inspect the local image IDs and registry digests:
+
+   ```bash
+   docker compose config --images | sort -u | while IFS= read -r image; do
+     docker image inspect --format '{{.Id}} {{join .RepoDigests ","}}' "$image"
+   done
+   ```
+
+   Compare every reference, image ID and digest with the tested release record.
+   Start only after the comparison succeeds; the start commands below use
+   `--pull never --no-build` so Compose cannot replace a verified image with a
+   cached or newly pulled tag. Keep the recorded `COMPOSE_PROJECT_NAME` for
+   every pull, start, stop, and rollback command. Confirm that DNS/TLS and
+   rollback backups are ready.
 
 ### Switch the existing deployment
 
 Stop the old writers and the legacy frontend using the old release's Compose
-file list and project name **before** starting Chainlit on port 3000. If the
-old default stack is still running, for example:
+file list, profiles and project name **before** starting Chainlit on port 3000.
+Do this before activating the candidate files; the candidate may no longer
+contain an overlay used by the old stack. If the old default stack is still
+running, for example:
 
 ```bash
 docker compose stop frontend openwebui
@@ -97,16 +147,17 @@ and host port 3000; a stopped container's named volumes are retained. For a fres
 installation this stop step is unnecessary.
 
 Activate the candidate revision and its verified runtime configuration in the
-original deployment directory. Start the new service and its dependencies first:
+original deployment directory, preserving `.env`, the project name and the
+relative bind-mount roots. Start the new service and its dependencies first:
 
 ```bash
-docker compose up -d --build prete-chat
+docker compose up -d --pull never --no-build prete-chat
 docker compose ps
 curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://localhost:3000/health
 ```
 
-For prebuilt images use the equivalent `up -d --no-build` with the tested image
-tag and pull policy. A health response alone does not establish database access:
+This command uses the source-built images or the registry images verified in the
+preflight step. A health response alone does not establish database access:
 provision or verify an account, log in, send a test message and reopen the saved
 thread before switching the public route. For OAuth-only environments the actual
 browser check follows the public route switch; keep a rollback window open.
@@ -115,14 +166,13 @@ Bring up the default stack and recreate Caddy so it loads the new mounted
 Caddyfile even if an existing container would otherwise be reused:
 
 ```bash
-docker compose up -d --build
-docker compose up -d --no-deps --force-recreate caddy
+docker compose up -d --pull never --no-build
+docker compose up -d --no-deps --force-recreate --pull never --no-build caddy
 docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 curl --fail https://chat.prete-a-porter.dev/health
 ```
 
-For a registry deployment use the same prebuilt-image strategy for the default
-stack. Verify the public browser login, streaming, stop/refinement, history
+Verify the public browser login, streaming, stop/refinement, history
 resume after restart, and user isolation. If Google is configured, verify an
 invited and an uninvited account, plus password login for an existing linked
 account. Check agent errors and unexpected quota behavior without exposing
@@ -140,10 +190,14 @@ backup of any new Chainlit data; rollback does not transfer it to OpenWebUI.
    and recorded image versions in the same project/directory. Use the previous
    file list, including any overlay that was actually deployed. Do not remove
    volumes or replace the new PostgreSQL data with an older backup.
-3. Start the previous public client and dependencies using the preserved images
-   and `up -d --no-build` (with local rollback tags or the original immutable
-   references). Recreate Caddy using that release's configuration:
-   `docker compose up -d --no-deps --force-recreate caddy`.
+3. If the previous release is in a registry, restore its exact immutable
+   `IMAGE_TAG` and run `docker compose pull`. If restoring an image archive,
+   load the archive. For either source, confirm the previous Compose model's
+   image IDs and digests match the recorded values. Then start the previous
+   public client and dependencies with
+   `docker compose up -d --pull never --no-build`. Recreate Caddy using that
+   release's configuration and the same no-pull policy:
+   `docker compose up -d --no-deps --force-recreate --pull never --no-build caddy`.
 4. Verify public login, streaming, old history and health against the previous
    client. Keep Chainlit's volumes intact for investigation or a later retry.
 

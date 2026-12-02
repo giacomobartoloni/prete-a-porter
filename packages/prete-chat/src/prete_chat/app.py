@@ -21,9 +21,10 @@ logger = get_logger(__name__)
 
 config.validate()
 
-# Persistence and authentication are opt-in: a postgresql+asyncpg DATABASE_URL
-# turns both on; anything else (including the legacy frontend's `file:` URL)
-# keeps the service in POC mode — no data layer, no login.
+# Persistence and authentication are opt-in: a valid postgresql+asyncpg
+# DATABASE_URL turns both on; only an unset value or the legacy frontend's
+# `file:` URL keeps the service in POC mode. Malformed explicit values fail
+# startup instead of silently disabling persistence and login.
 if config.persistence_enabled():
     cl.data_layer(data_layer.build)
     cl.password_auth_callback(auth.password_auth)

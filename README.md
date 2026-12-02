@@ -150,6 +150,8 @@ docker compose --profile dev \
 ```
 
 With the default stack running, this adds LibreChat and its MongoDB dependency.
+For the legacy Next.js and OpenWebUI clients, generate `WS_JWT_SECRET`,
+`AUTH_SECRET`, and `WEBUI_SECRET_KEY` in `.env` as described in `.env.example`.
 
 OpenWebUI is at **http://localhost:3001**, LibreChat at **http://localhost:3002**,
 and the legacy frontend at **http://localhost:3003**. See the

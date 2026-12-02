@@ -156,6 +156,7 @@ services:
       - RATE_LIMIT_DB_PATH=/app/data/rate_limiter.db
       - RATE_LIMIT_MESSAGES_PER_HOUR=${RATE_LIMIT_MESSAGES_PER_HOUR:-5}
       - RATE_LIMIT_MESSAGES_PER_DAY=${RATE_LIMIT_MESSAGES_PER_DAY:-20}
+      - PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS=${PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS:-}
     volumes:
       - prete-chat-data:/app/data
     depends_on:

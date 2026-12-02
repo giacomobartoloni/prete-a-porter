@@ -20,14 +20,40 @@ class ConfigurationError(RuntimeError):
 def database_url() -> str | None:
     """PostgreSQL URL for Chainlit's SQLAlchemy data layer, or ``None``.
 
-    Persistence is opt-in and explicit: only a ``postgresql+asyncpg://`` URL
-    enables it. The repository ``.env`` also carries the legacy frontend's
-    Prisma URL (``file:…``); treating anything else as "persistence off" keeps
-    the rollback switch — run without a database — a single env override
-    instead of an asyncpg crash at the first login.
+    Persistence is opt-in and explicit: a valid ``postgresql+asyncpg://`` URL
+    enables it. An unset value or the legacy frontend's ``file:…`` URL keeps
+    the standalone POC mode available. An explicitly empty value, any other
+    unsupported URL, or a PostgreSQL URL missing connection credentials fails
+    closed instead of silently starting without persistence or authentication.
     """
-    raw = (os.environ.get(DATABASE_URL_ENV) or "").strip()
-    return raw if raw.startswith("postgresql+asyncpg://") else None
+    configured = os.environ.get(DATABASE_URL_ENV)
+    if configured is None:
+        return None
+    raw = configured.strip()
+    if not raw:
+        raise ConfigurationError(f"{DATABASE_URL_ENV} must be unset, a legacy file: URL, or a valid PostgreSQL URL.")
+    if raw.startswith("file:"):
+        return None
+
+    try:
+        url = urlsplit(raw)
+        hostname = url.hostname
+        # Accessing port validates its syntax and range; urlsplit is otherwise lazy.
+        port = url.port
+        if port == 0:
+            raise ValueError("port zero is not a usable PostgreSQL port")
+    except ValueError as exc:
+        raise ConfigurationError(f"{DATABASE_URL_ENV} is not a valid PostgreSQL URL.") from exc
+
+    if url.scheme != "postgresql+asyncpg":
+        raise ConfigurationError(
+            f"{DATABASE_URL_ENV} must use postgresql+asyncpg://, or be unset for the standalone POC."
+        )
+    if not url.username or not url.password or not hostname or url.path in {"", "/"} or url.fragment:
+        raise ConfigurationError(
+            f"{DATABASE_URL_ENV} must include a PostgreSQL username, password, host, and database name."
+        )
+    return raw
 
 
 def persistence_enabled() -> bool:
@@ -36,8 +62,11 @@ def persistence_enabled() -> bool:
 
 
 def auth_secret() -> str | None:
-    """Session-signing secret; Chainlit asserts on it at login time."""
-    return (os.environ.get(AUTH_SECRET_ENV) or "").strip() or None
+    """Session-signing secret with enough bytes for production use."""
+    secret = (os.environ.get(AUTH_SECRET_ENV) or "").strip()
+    if len(secret.encode("utf-8")) < 32:
+        return None
+    return secret
 
 
 def google_oauth_enabled() -> bool:
@@ -80,16 +109,15 @@ def validate() -> None:
     """Fail loudly on a configuration that cannot work at runtime.
 
     Raises:
-        ConfigurationError: persistence is enabled but no session secret is
-            present, so every login would crash with an AssertionError inside
-            Chainlit's JWT module; or optional Google login lacks its credential
-            pair, persistence, invitations or callback origin; or the quota exemption
-            list contains an invalid email.
+        ConfigurationError: the database URL is malformed, persistence is
+            enabled but no session secret is present, optional Google login
+            lacks its credential pair, persistence, invitations or callback
+            origin, or the quota exemption list contains an invalid email.
     """
     if persistence_enabled() and auth_secret() is None:
         raise ConfigurationError(
             f"{AUTH_SECRET_ENV} is required when {DATABASE_URL_ENV} enables persistence and "
-            "authentication. Generate one with `openssl rand -hex 32`."
+            "authentication, and must contain at least 32 bytes. Generate one with `openssl rand -hex 32`."
         )
     if any(not _is_explicit_email(email) for email in rate_limit_exempt_emails()):
         raise ConfigurationError("PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS must contain explicit email addresses.")
@@ -107,12 +135,27 @@ def validate() -> None:
     allowed = google_allowed_emails()
     if not allowed or any(not _is_explicit_email(email) for email in allowed):
         raise ConfigurationError("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS must contain explicit email addresses.")
-    url = urlsplit((os.getenv("CHAINLIT_URL") or "").strip())
-    local = url.hostname in {"localhost", "127.0.0.1", "::1"}
+    raw_url = os.getenv("CHAINLIT_URL") or ""
+    if any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in raw_url):
+        raise ConfigurationError(
+            "Google OAuth requires CHAINLIT_URL as a valid public HTTPS origin (HTTP allowed on localhost)."
+        )
+    try:
+        url = urlsplit(raw_url)
+        hostname = url.hostname
+        # urlsplit validates a port only when this property is accessed.
+        port = url.port
+        if port == 0 or "?" in raw_url or "#" in raw_url:
+            raise ValueError("port zero is not a usable callback port")
+    except ValueError as exc:
+        raise ConfigurationError(
+            "Google OAuth requires CHAINLIT_URL as a valid public HTTPS origin (HTTP allowed on localhost)."
+        ) from exc
+    local = hostname in {"localhost", "127.0.0.1", "::1"}
     if (
-        not url.hostname
-        or url.username
-        or url.password
+        not hostname
+        or url.username is not None
+        or url.password is not None
         or url.query
         or url.fragment
         or url.path not in {"", "/"}

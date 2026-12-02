@@ -52,8 +52,8 @@ route continues to target prete-chat.
 | `RATE_LIMIT_MESSAGES_PER_HOUR` / `_PER_DAY` | per-user quota, same defaults as `/v1` (5 / 20) |
 | `RATE_LIMIT_DB_PATH` | this container's own SQLite file; never shared with the orchestrator |
 | `PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS` | optional comma-separated exact email allowlist for this shell; empty by default and does not affect other shells |
-| `DATABASE_URL` | `postgresql+asyncpg://…` enables persistence **and** login; anything else keeps POC mode (no history, no auth) |
-| `CHAINLIT_AUTH_SECRET` | signs the session cookie; required with persistence (`openssl rand -hex 32`) |
+| `DATABASE_URL` | A valid `postgresql+asyncpg://…` enables persistence **and** login; unset or the legacy `file:…` URL keeps POC mode. An explicit empty or malformed value fails at startup. |
+| `CHAINLIT_AUTH_SECRET` | signs the session cookie; at least 32 bytes and required with persistence (`openssl rand -hex 32`) |
 | `CHAINLIT_URL` | public origin for cookies and redirects (`https://chat.prete-a-porter.dev` in production; `http://localhost:3000` locally) |
 | `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | optional Google login; configure both credentials and a non-empty invitation list |
 | `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS` | comma-separated exact Google email allowlist; entries are trimmed and lowercased, wildcards are rejected, and an empty list admits nobody |
