@@ -614,7 +614,7 @@ OpenAI-compatible providers (Fireworks, Groq, Together, Ollama, vLLM) all use
 |----------|---------|-------------|
 | `ORCHESTRATOR_API_KEY` | — | Bearer key for `/v1/*`. Must not be named `OPENAI_API_KEY`, which is the upstream provider key |
 | `WS_JWT_SECRET` | — | JWT secret for WebSocket auth (transitional) |
-| `CORS_ORIGINS` | `http://localhost:3000` | Allowed CORS origins (comma-separated) |
+| `CORS_ORIGINS` | `http://localhost:3003,http://localhost:3000` (Compose) | Allowed CORS origins (comma-separated); standalone FastAPI defaults to localhost:3000 |
 | `A2A_LITURGY_URL` | `http://localhost:8001` | Liturgy agent HTTP URL |
 | `A2A_HOMILY_URL` | `http://localhost:8002` | Homily agent HTTP URL |
 | `RATE_LIMIT_MESSAGES_PER_HOUR` | `5` | Per-identity hourly message quota |

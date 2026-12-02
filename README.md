@@ -119,6 +119,8 @@ The most common one is a provider-side failure — an expired key, a suspended b
 account, or a model name absent from the catalogue. `GET {OPENAI_BASE_URL}/models`
 with the same key distinguishes them.
 
+For an existing deployment, follow the [production cutover and rollback runbook](deploy/chainlit/README.md#production-cutover-and-rollback) before switching the public route.
+
 ### Local development and rollback clients
 
 The alternatives below are for local development or rollback evaluation. With

@@ -67,6 +67,15 @@ def rate_limit_exempt_emails() -> set[str]:
     }
 
 
+def _is_explicit_email(email: str) -> bool:
+    return (
+        email.count("@") == 1
+        and all(email.split("@"))
+        and "*" not in email
+        and not any(c.isspace() for c in email)
+    )
+
+
 def validate() -> None:
     """Fail loudly on a configuration that cannot work at runtime.
 
@@ -81,6 +90,8 @@ def validate() -> None:
             f"{AUTH_SECRET_ENV} is required when {DATABASE_URL_ENV} enables persistence and "
             "authentication. Generate one with `openssl rand -hex 32`."
         )
+    if any(not _is_explicit_email(email) for email in rate_limit_exempt_emails()):
+        raise ConfigurationError("PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS must contain explicit email addresses.")
     credentials = [
         (os.getenv(key) or "").strip()
         for key in (
@@ -93,10 +104,7 @@ def validate() -> None:
     if not all(credentials) or not persistence_enabled():
         raise ConfigurationError("Google OAuth requires both client credentials and PostgreSQL persistence.")
     allowed = google_allowed_emails()
-    if not allowed or any(
-        email.count("@") != 1 or not all(email.split("@")) or "*" in email or any(c.isspace() for c in email)
-        for email in allowed
-    ):
+    if not allowed or any(not _is_explicit_email(email) for email in allowed):
         raise ConfigurationError("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS must contain explicit email addresses.")
     url = urlsplit((os.getenv("CHAINLIT_URL") or "").strip())
     local = url.hostname in {"localhost", "127.0.0.1", "::1"}

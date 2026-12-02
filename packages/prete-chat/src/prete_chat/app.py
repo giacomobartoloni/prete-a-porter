@@ -171,10 +171,7 @@ async def _answer_turn(user_text: str, user_message: cl.Message | None = None) -
     refusal = errors.refusal_for(quota)
     if refusal is not None:
         if user_message is not None:
-            metadata = user_message.metadata or {}
-            metadata[history.MODEL_CONTENT_METADATA_KEY] = ""
-            user_message.metadata = metadata
-            await user_message.update()
+            await presentation.exclude_from_model_history(user_message)
         await cl.Message(content=refusal, metadata={history.MODEL_CONTENT_METADATA_KEY: ""}).send()
         _log_turn(
             user_id=user_id,

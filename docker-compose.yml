@@ -22,7 +22,7 @@ services:
       - ORCHESTRATOR_API_KEY=${ORCHESTRATOR_API_KEY}
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
       - A2A_BASIC_AUTH_PASSWORD=${A2A_BASIC_AUTH_PASSWORD:?A2A_BASIC_AUTH_PASSWORD is required}
-      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3003,http://localhost:3000}
       - CHAT_REQUEST_TIMEOUT_SECONDS=${CHAT_REQUEST_TIMEOUT_SECONDS:-180}
     depends_on:
       liturgy-agent:
@@ -214,7 +214,7 @@ services:
       - WS_JWT_SECRET=${WS_JWT_SECRET}
       - AUTH_SECRET=${AUTH_SECRET}
       - AUTH_TRUST_HOST=true
-      - AUTH_URL=${AUTH_URL:-https://chat.prete-a-porter.dev}
+      - AUTH_URL=${AUTH_URL:-http://localhost:3003}
       - DATABASE_URL=file:../data/dev.db
     depends_on:
       chat-orchestrator:
@@ -252,7 +252,7 @@ services:
     # v0.11.x is the first minor release line that reads DEFAULT_INTERFACE_SETTINGS;
     # v0.10.2 silently ignored it. Pin the latest 0.11 patch (security/access-control
     # fixes in v0.11.4); bumping past 0.11 requires re-checking the keys below.
-    image: ghcr.io/open-webui/open-webui:v0.13.0
+    image: ghcr.io/open-webui/open-webui:v0.11.4
     container_name: openwebui
     ports:
       # Loopback-only dev UI. prete-chat owns 3000; OpenWebUI stays on 3001

@@ -9,6 +9,12 @@ TRANSIENT_PROGRESS_KEY = "transient_progress"
 EMPTY_RESPONSE_NOTICE = "Non ho ricevuto una risposta. Riprova tra poco."
 
 
+async def exclude_from_model_history(message: cl.Message) -> None:
+    """Persist a UI-only message marker without losing existing metadata."""
+    message.metadata = {**(message.metadata or {}), history.MODEL_CONTENT_METADATA_KEY: ""}
+    await message.update()
+
+
 class TurnPresentation:
     """Keep tool progress separate from generated, persisted assistant text."""
 

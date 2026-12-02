@@ -32,12 +32,123 @@ docker compose --profile dev \
 ```
 
 These clients keep their own stores; they do not replace the public production
-route or migrate their accounts and history into Chainlit.
+route or migrate their accounts and history into Chainlit. For the legacy Next.js
+client, use `AUTH_URL=http://localhost:3003`, `WS_URL=ws://localhost:8000/ws/chat`
+and include `http://localhost:3003` in `CORS_ORIGINS` if overriding the defaults.
+When using SSH tunnels, forward both ports 3003 and 8000. OpenWebUI remains pinned
+to v0.11.4; upgrades are independent of this cutover.
 
 | Service | Image | Port | Notes |
 |---|---|---|---|
 | `prete-chat` | built from `packages/prete-chat/Dockerfile` | `127.0.0.1:3000` → container `8000` | Chainlit 2.12.0; imports the chat core in-process |
 | `prete-chat-db` | `postgres:17.6-alpine` (pinned minor) | none | conversation store; internal network only |
+
+## Production cutover and rollback
+
+The commands below are an operator runbook, not an automated migration. Schedule
+a maintenance window and notify users that old accounts and chats remain in their
+original client. Do not assume that changing Compose profiles stops containers
+already running. Use the same Compose project name and project directory as the
+existing deployment throughout; otherwise named volumes may appear empty.
+
+### Before switching
+
+1. Record the current Git revision, effective Compose file list, project name,
+   Caddyfile, and running image IDs/digests. Preserve the previous release images
+   (including OpenWebUI) under immutable rollback tags or in an image archive.
+   Securely back up the runtime environment and any operator overrides; never
+   print or commit credentials. Ensure the original revision and configuration
+   can be restored. Do not overwrite or reset a dirty checkout.
+2. Quiesce writes and take verified, restorable backups of all existing client
+   stores (OpenWebUI, legacy SQLite, LibreChat if present, and Chainlit PostgreSQL
+   if already initialized). For SQLite use a consistent backup or stop the writer
+   first; for PostgreSQL see the backup section below. Preserve quota volumes,
+   Caddy volumes and agent data. Do not run `down -v`, volume pruning or cleanup
+   of rollback images.
+3. Edit the existing ignored `.env` privately rather than replacing it with
+   the template. Set `CHAINLIT_URL=https://chat.prete-a-porter.dev`. Verify
+   `PRETE_CHAT_DB_PASSWORD` and `CHAINLIT_AUTH_SECRET` are non-empty, non-placeholder
+   values. For an existing Chainlit database, retain its actual password and
+   session secret; changing POSTGRES_PASSWORD does not update an initialized role.
+   New installations can generate both with `openssl rand -hex 32`.
+   Confirm A2A credentials and LLM configuration. For Google login, verify both
+   credentials, the exact production callback and the explicit invitation list
+   (see below). Ensure at least one authorized account can sign in.
+4. In a clean checkout of the candidate revision, validate the Compose model
+   with `docker compose config --quiet`; build the candidate images or obtain
+   the exact tested release images before switching. For registry deployments
+   use a tested immutable IMAGE_TAG (not a stale cached latest image).
+   Keep the same project identity when returning to the deployment directory.
+   Confirm that DNS/TLS and rollback backups are ready.
+
+### Switch the existing deployment
+
+Stop the old writers and the legacy frontend using the old release's Compose
+file list and project name **before** starting Chainlit on port 3000. If the
+old default stack is still running, for example:
+
+```bash
+docker compose stop frontend openwebui
+```
+
+If other clients or the old Chainlit overlay are running, stop the relevant
+services using their original file lists as well. Check `docker compose ps -a`
+and host port 3000; a stopped container's named volumes are retained. For a fresh
+installation this stop step is unnecessary.
+
+Activate the candidate revision and its verified runtime configuration in the
+original deployment directory. Start the new service and its dependencies first:
+
+```bash
+docker compose up -d --build prete-chat
+docker compose ps
+curl --fail http://localhost:3000/health
+```
+
+For prebuilt images use the equivalent `up -d --no-build` with the tested image
+tag and pull policy. A health response alone does not establish database access:
+provision or verify an account, log in, send a test message and reopen the saved
+thread before switching the public route. For OAuth-only environments the actual
+browser check follows the public route switch; keep a rollback window open.
+
+Bring up the default stack and recreate Caddy so it loads the new mounted
+Caddyfile even if an existing container would otherwise be reused:
+
+```bash
+docker compose up -d --build
+docker compose up -d --no-deps --force-recreate caddy
+docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+curl --fail https://chat.prete-a-porter.dev/health
+```
+
+For a registry deployment use the same prebuilt-image strategy for the default
+stack. Verify the public browser login, streaming, stop/refinement, history
+resume after restart, and user isolation. If Google is configured, verify an
+invited and an uninvited account, plus password login for an existing linked
+account. Check agent errors and unexpected quota behavior without exposing
+credentials or conversation content in logs. Separately test legacy login and
+WebSocket on port 3003 in a development environment.
+
+### Roll back the public service
+
+If a gate fails, stop new traffic and writers before switching. Preserve a
+backup of any new Chainlit data; rollback does not transfer it to OpenWebUI.
+
+1. With the candidate Compose configuration still active, stop Caddy and
+   prete-chat (and any development client occupying a required old port).
+2. Restore the previous release's Compose files, Caddyfile, runtime settings
+   and recorded image versions in the same project/directory. Use the previous
+   file list, including any overlay that was actually deployed. Do not remove
+   volumes or replace the new PostgreSQL data with an older backup.
+3. Start the previous public client and dependencies using the preserved images
+   and `up -d --no-build` (with local rollback tags or the original immutable
+   references). Recreate Caddy using that release's configuration:
+   `docker compose up -d --no-deps --force-recreate caddy`.
+4. Verify public login, streaming, old history and health against the previous
+   client. Keep Chainlit's volumes intact for investigation or a later retry.
+
+Starting OpenWebUI with the dev profile alone is **not** a public rollback:
+the candidate Caddyfile always routes to prete-chat.
 
 ## Environment
 
@@ -49,6 +160,7 @@ route or migrate their accounts and history into Chainlit.
 | `DATABASE_URL` | Compose service environment | `postgresql+asyncpg://chainlit:…@prete-chat-db:5432/chainlit` enables persistence and login |
 | `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | ignored `.env` | optional Google OAuth Web application credentials; both required together |
 | `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS` | ignored `.env` | required with Google credentials; explicit comma-separated addresses, trimmed and lowercased before exact matching; wildcards are rejected |
+| `PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS` | ignored `.env` | optional exact normalized email addresses exempt from this shell's message quota; invalid entries fail startup; empty means no exemptions |
 
 The default Compose service enables PostgreSQL-backed persistence and login.
 When running the package outside Compose, only a `postgresql+asyncpg://` URL
