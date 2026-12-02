@@ -10,7 +10,7 @@ authoritative religious guidance or a substitute for pastoral judgment.
 Read the `README <../README.md>`_ for setup and the canonical
 `AGENTS.md <../AGENTS.md>`_ for current architecture and engineering constraints.
 The original hand-written inter-agent protocol is historical; the SDK migration
-is documented in `ADR-010 <adr/0010-official-a2a-sdk.md>`_.
+is documented in `ADR-011 <adr/0011-official-a2a-sdk.md>`_.
 
 See Also
 ========

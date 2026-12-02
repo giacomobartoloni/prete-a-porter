@@ -119,3 +119,11 @@ def reply(payload, role=Role.ROLE_AGENT):
 async def test_invalid_remote_results_are_not_success(responses):
     with pytest.raises(InvalidAgentResult):
         await send_direct(StubClient(responses), {"operation": "echo"})
+
+
+@pytest.mark.parametrize("media_type", ["application/json", "Application/JSON", "APPLICATION/JSON"])
+def test_read_object_accepts_case_insensitive_json_media_type(media_type):
+    message = structured_message({"status": "success"}, role=Role.ROLE_AGENT)
+    message.parts[0].media_type = media_type
+
+    assert read_object(message) == {"status": "success"}

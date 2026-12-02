@@ -33,7 +33,7 @@ A2A 1.0 JSON-RPC, Agent Cards and native structured messages; the shared
 ``prete-agent-support`` package contains only application integration policies.
 The supervisor owns routing and endpoint trust; specialists own domain execution.
 There is no stdio transport or custom RPC fallback. See
-`ADR-010 <adr/0010-official-a2a-sdk.md>`_ and the
+`ADR-011 <adr/0011-official-a2a-sdk.md>`_ and the
 `contract suite <../contracts/README.md>`_.
 
 Chat-facing SSE/WebSocket streaming is separate from A2A. A2A streaming and push
@@ -45,4 +45,4 @@ Deployment
 
 Development and production use the same service boundaries. The production
 transport requires verified HTTPS; the local HTTP Compose path is for
-development only. See :doc:`deployment` and the release gate in ADR-010.
+development only. See :doc:`deployment` and the release gate in ADR-011.

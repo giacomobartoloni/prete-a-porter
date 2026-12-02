@@ -4,7 +4,7 @@ from typing import Any
 from uuid import uuid4
 
 from a2a.client import Client
-from a2a.types import Message, Part, Role, SendMessageRequest
+from a2a.types import ContentTypeNotSupportedError, Message, Part, Role, SendMessageRequest
 from google.protobuf.json_format import MessageToDict, ParseDict
 from google.protobuf.struct_pb2 import Value
 
@@ -13,13 +13,23 @@ class InvalidAgentResult(ValueError):
     """The remote reply violates the direct structured-result contract."""
 
 
+JSON_MEDIA_TYPE = "application/json"
+
+
+def require_json_message(message: Message) -> None:
+    """Reject message parts the agents do not advertise as supported input."""
+    for part in message.parts:
+        if part.media_type and part.media_type.lower() != JSON_MEDIA_TYPE:
+            raise ContentTypeNotSupportedError()
+
+
 def structured_message(payload: dict[str, Any], *, role: Role.ValueType, context_id: str = "") -> Message:
     """Encode an application object as a native protobuf Value."""
     return Message(
         message_id=uuid4().hex,
         role=role,
         context_id=context_id,
-        parts=[Part(data=ParseDict(payload, Value()), media_type="application/json")],
+        parts=[Part(data=ParseDict(payload, Value()), media_type=JSON_MEDIA_TYPE)],
     )
 
 
@@ -28,7 +38,7 @@ def read_object(message: Message) -> dict[str, Any]:
     if len(message.parts) != 1 or not message.parts[0].HasField("data"):
         raise InvalidAgentResult("Expected one structured data part")
     part = message.parts[0]
-    if part.media_type and part.media_type != "application/json":
+    if part.media_type and part.media_type.lower() != JSON_MEDIA_TYPE:
         raise InvalidAgentResult("Unsupported structured media type")
     payload = MessageToDict(part.data)
     if not isinstance(payload, dict):

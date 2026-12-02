@@ -95,5 +95,20 @@ jobs:
           PRETE_CHAT_DB_PASSWORD: fixture-db
         run: |
           cp .env.example .env
-          docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml config --quiet
-          docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/chainlit/docker-compose.chainlit.yml -f deploy/chainlit/docker-compose.chainlit.a2a-tls.yml config --quiet
+          docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml config --format json > /tmp/compose-a2a-tls.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          services = json.loads(Path("/tmp/compose-a2a-tls.json").read_text())["services"]
+          for name in ("prete-chat", "chat-orchestrator"):
+              environment = services[name]["environment"]
+              assert environment["A2A_LITURGY_URL"] == "https://liturgy-agent:8001"
+              assert environment["A2A_HOMILY_URL"] == "https://homily-agent:8002"
+              assert environment["A2A_TLS_CA_FILE"] == "/run/a2a-tls/ca.crt"
+              assert any(
+                  mount.get("target") == "/run/a2a-tls/ca.crt"
+                  and mount.get("read_only") is True
+                  for mount in services[name]["volumes"]
+              ), name
+          PY

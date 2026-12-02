@@ -1,5 +1,5 @@
 # Prete-chat Dockerfile
-# Chainlit native conversational UI on port 8000 (published as 127.0.0.1:3003)
+# Chainlit native conversational UI on port 8000 (published as 127.0.0.1:3000)
 
 FROM python:3.12-slim AS base
 

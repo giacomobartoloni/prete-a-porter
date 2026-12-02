@@ -28,7 +28,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql+asyncpg://chainlit:test-password@localhost:5432/chainlit
-      CHAINLIT_AUTH_SECRET: test-chainlit-secret-for-ci
+      CHAINLIT_AUTH_SECRET: test-chainlit-secret-for-ci-not-production
       CHAINLIT_URL: http://127.0.0.1:8000
       PRETE_CHAT_URL: http://127.0.0.1:8000
       TEST_MODE: "true"

@@ -21,6 +21,6 @@ Do not deploy the migration branch until coordinated release gates pass.
 A2A 1.0 requires encrypted production communication. Public ingress Caddy TLS
 does not protect internal HTTP A2A traffic; use verified HTTPS for both agent
 endpoints. Use the `TLS Compose overlay <../deploy/a2a-tls/README.md>`_ with
-operator-provisioned certificates. See `ADR-010 <adr/0010-official-a2a-sdk.md>`_ for the migration,
+operator-provisioned certificates. See `ADR-011 <adr/0011-official-a2a-sdk.md>`_ for the migration,
 security gate and rollback. Roll back the supervisor (including the in-process
 native UI) and both specialists together, not individually.

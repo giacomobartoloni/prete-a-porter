@@ -95,3 +95,13 @@ async def test_initial_whitespace_is_preserved_when_actual_text_arrives(view):
     await view.finish()
     assert view.answer.content == " testo"
     assert view.answer.metadata["model_content"] == " testo"
+
+
+@pytest.mark.parametrize("metadata", [None, {}, {"existing": "keep"}])
+async def test_quota_refusal_excludes_user_message_from_model_history(metadata):
+    message = Message(content="Rejected request")
+    message.events = []
+    message.metadata = metadata
+    await presentation.exclude_from_model_history(message)
+    assert message.metadata == {**(metadata or {}), "model_content": ""}
+    assert message.events == [("update", "Rejected request", [])]

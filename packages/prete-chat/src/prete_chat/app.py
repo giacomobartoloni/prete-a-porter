@@ -21,9 +21,10 @@ logger = get_logger(__name__)
 
 config.validate()
 
-# Persistence and authentication are opt-in: a postgresql+asyncpg DATABASE_URL
-# turns both on; anything else (including the legacy frontend's `file:` URL)
-# keeps the service in POC mode — no data layer, no login.
+# Persistence and authentication are opt-in: a valid postgresql+asyncpg
+# DATABASE_URL turns both on; only an unset value or the legacy frontend's
+# `file:` URL keeps the service in POC mode. Malformed explicit values fail
+# startup instead of silently disabling persistence and login.
 if config.persistence_enabled():
     cl.data_layer(data_layer.build)
     cl.password_auth_callback(auth.password_auth)
@@ -171,8 +172,7 @@ async def _answer_turn(user_text: str, user_message: cl.Message | None = None) -
     refusal = errors.refusal_for(quota)
     if refusal is not None:
         if user_message is not None:
-            user_message.metadata[history.MODEL_CONTENT_METADATA_KEY] = ""
-            await user_message.update()
+            await presentation.exclude_from_model_history(user_message)
         await cl.Message(content=refusal, metadata={history.MODEL_CONTENT_METADATA_KEY: ""}).send()
         _log_turn(
             user_id=user_id,

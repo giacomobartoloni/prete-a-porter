@@ -20,15 +20,19 @@ over HTTP JSON-RPC 2.0.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│                     CLIENT SHELLS (replaceable)               │
-│   LibreChat (v0.8.7)  │  OpenWebUI (v0.11.4)  │  Next.js 14  │
-│   deploy/librechat/   │  docker-compose       │  transitional│
-└──────┬────────────────┬────────────────┬────────────────────┘
-       │                │                │
-       │ OpenAI-compatible HTTP          │ WebSocket (JWT)
-       │ POST /v1/chat/completions       │ /ws/chat/{session_id}
-       │ Bearer ORCHESTRATOR_API_KEY     │
-       ↓                ↓                ↓
+│ Production UI (default Compose): prete-chat / Chainlit       │
+│ Caddy: chat.prete-a-porter.dev → prete-chat:8000             │
+│ Local / rollback clients (--profile dev):                    │
+│ OpenWebUI :3001 │ LibreChat :3002 (overlay) │ Next.js :3003  │
+└──────────────────────────┬───────────────────────────────────┘
+                           │
+              ┌────────────┴────────────┐
+              │                         │
+      in-process application     OpenAI-compatible HTTP / WS
+          (prete-chat)               /v1 or /ws (JWT)
+              │                         │
+              └────────────┬────────────┘
+                           ↓
 ┌──────────────────────────────────────────────────────────────┐
 │                  CHAT ORCHESTRATOR AGENT                      │
 │        Conversation management, workflow coordination         │
@@ -49,14 +53,19 @@ over HTTP JSON-RPC 2.0.
 
 Chat shells own generic chat-product concerns (accounts, conversation
 persistence, history, rendering). Prête-à-Porter owns the agent runtime
-(orchestration, tools, A2A, RAG). The `/v1/*` HTTP surface is the boundary
-between them; see the client-boundary spec in `AgentWorklog` for the contract.
+(orchestration, tools, A2A, RAG). OpenAI-compatible shells use `/v1/*` as their
+boundary; prete-chat imports the shared application seam in-process. See the
+client-boundary spec in `AgentWorklog` for the `/v1/*` contract.
 
-**Native UI path (2026-09-18).** `packages/prete-chat` (Chainlit 2.12.0) runs
-beside the shells and **imports `chat_orchestrator.application` in-process** — it
-never speaks the OpenAI API. It calls the agents over the same A2A protocol and
-keeps its own users and conversation history in its own PostgreSQL database
-(`deploy/chainlit/`, ADR-009).
+**Production UI path (2026-11-27).** `packages/prete-chat` (Chainlit 2.12.0) is
+the default Compose UI. Caddy routes `chat.prete-a-porter.dev` to its container
+port 8000; direct local access uses host port 3000. prete-chat **imports
+`chat_orchestrator.application` in-process** — it never speaks the OpenAI API —
+and calls the agents over A2A. It owns new production accounts and conversation
+history in its PostgreSQL database (`deploy/chainlit/`, ADR-009 and ADR-010).
+The OpenWebUI, LibreChat, and legacy Next.js clients are local development or
+rollback options, activated by the `dev` profile (LibreChat also needs its
+overlay); their accounts and history are not migrated into Chainlit.
 
 ### Quality Goals
 
@@ -73,7 +82,7 @@ keeps its own users and conversation history in its own PostgreSQL database
 |-------|-----------|----------|-------------|
 | Frontend | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS | `frontend/` | 20+ TSX files |
 | Chat Orchestrator | FastAPI, LangGraph | `packages/chat-orchestrator/` | 11 Python + 2 utils |
-| Chat Shells | LibreChat v0.8.7 (`deploy/librechat/`), OpenWebUI v0.11.4, Next.js 14 (transitional) | `deploy/`, `docker-compose.yml`, `frontend/` | — |
+| Chat Shells | OpenWebUI v0.11.4 and Next.js 14 (`dev` profile); LibreChat v0.8.7 (`dev` profile overlay) | `deploy/`, `docker-compose.yml`, `frontend/` | — |
 | Native UI | Chainlit 2.12.0 + SQLAlchemy/PostgreSQL data layer | `packages/prete-chat/` | 12 Python |
 | Liturgy Agent | LangGraph, BeautifulSoup, SQLite | `packages/liturgy-agent/` | 7 Python + 3 JSON lectionaries |
 | Homily Agent | LangGraph, ChromaDB, sentence-transformers | `packages/homily-agent/` | 7 Python + 4 RAG |
@@ -91,14 +100,14 @@ keeps its own users and conversation history in its own PostgreSQL database
 | PostgreSQL (frontend) + SQLite (agents) | Prisma ORM + local agent caching | Schema must be relational for frontend |
 | HTTP-only transport | Microservices deployment | No stdio/gRPC transport implemented |
 | Basic Auth for A2A | Inter-agent security | Credentials shared via A2A_BASIC_AUTH env vars |
-| Client shells are replaceable | Avoid UI lock-in and duplicated product work | Shells consume only the OpenAI-compatible `/v1/*` API; no shell code imports orchestrator internals |
+| Client shells are replaceable | Avoid UI lock-in and duplicated product work | OpenAI-compatible shells use `/v1/*`; the supported Chainlit UI imports `chat_orchestrator.application` in-process. Other shells do not import orchestrator internals |
 
 ---
 
 ## 3. Agent-to-Agent (A2A) Protocol
 
 The official Python SDK `a2a-sdk[fastapi]==1.3.1` implements A2A 1.0 JSON-RPC
-over HTTP. [ADR-010](docs/adr/0010-official-a2a-sdk.md) records the replacement
+over HTTP. [ADR-011](docs/adr/0011-official-a2a-sdk.md) records the replacement
 of the original educational hand-written stack. This change is implemented on
 the migration branch; deployment and independent conformance gates remain open.
 
@@ -114,8 +123,8 @@ specialist workflows, not the wire format.
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /` | SDK JSON-RPC 1.0 binding: `SendMessage`, `GetTask`, `ListTasks` and applicable standard operations |
-| `GET /.well-known/agent-card.json` | SDK-generated Agent Card with one JSONRPC 1.0 interface, skills, JSON modes and Basic Auth requirement |
+| `POST /` | A2A 1.0 over JSON-RPC 2.0: `SendMessage`, `GetTask`, `ListTasks` and applicable standard operations |
+| `GET /.well-known/agent-card.json` | SDK-generated Agent Card with one JSON-RPC 2.0 interface, skills, JSON modes and Basic Auth requirement |
 | `GET /health` | Public liveness (not readiness of a real model/upstream) |
 
 Use the `A2A-Version: 1.0` header. Streaming and push notifications are not
@@ -174,7 +183,7 @@ The public health endpoint is exempt. The base Compose configuration uses
 cleartext HTTP on the bridge and loopback host bindings; this is a development
 configuration, not a conformant production transport. A2A 1.0 section 7.1
 requires encrypted production communication. Use the [TLS Compose overlay](deploy/a2a-tls/README.md) with operator-provisioned
-certificates and verified client trust. See ADR-010 for the release gate. The existing public Caddy TLS termination
+certificates and verified client trust. See ADR-011 for the release gate. The existing public Caddy TLS termination
 does not encrypt internal A2A requests.
 
 ---
@@ -601,7 +610,7 @@ OpenAI-compatible providers (Fireworks, Groq, Together, Ollama, vLLM) all use
 |----------|---------|-------------|
 | `ORCHESTRATOR_API_KEY` | — | Bearer key for `/v1/*`. Must not be named `OPENAI_API_KEY`, which is the upstream provider key |
 | `WS_JWT_SECRET` | — | JWT secret for WebSocket auth (transitional) |
-| `CORS_ORIGINS` | `http://localhost:3000` | Allowed CORS origins (comma-separated) |
+| `CORS_ORIGINS` | `http://localhost:3003,http://localhost:3000` (Compose) | Allowed CORS origins (comma-separated); standalone FastAPI defaults to localhost:3000 |
 | `A2A_LITURGY_URL` | `http://localhost:8001` | Liturgy agent HTTP URL |
 | `A2A_HOMILY_URL` | `http://localhost:8002` | Homily agent HTTP URL |
 | `RATE_LIMIT_MESSAGES_PER_HOUR` | `5` | Per-identity hourly message quota |
@@ -609,6 +618,9 @@ OpenAI-compatible providers (Fireworks, Groq, Together, Ollama, vLLM) all use
 | `CHAT_REQUEST_TIMEOUT_SECONDS` | `180` | Wall-clock bound for one `/v1` request (buffered, streamed, utility) |
 
 ### OpenWebUI
+
+OpenWebUI is an alternative local client in the `dev` Compose profile, not the
+production UI. Its host port is `3001`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -619,10 +631,12 @@ OpenAI-compatible providers (Fireworks, Groq, Together, Ollama, vLLM) all use
 
 ### LibreChat
 
-Started only with the overlay:
-`docker compose -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d`.
-Both UIs run side by side; OpenWebUI is unaffected. Deployment details and the
-pinned version live in [`deploy/librechat/README.md`](deploy/librechat/README.md).
+LibreChat is a local development or rollback client on host port `3002`. With
+the default production stack already running, start it with the `dev` profile
+and target its service:
+`docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/librechat/docker-compose.librechat.yml up -d librechat`.
+The public Caddy route remains on prete-chat. Deployment details and the pinned
+version live in [`deploy/librechat/README.md`](deploy/librechat/README.md).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -795,7 +809,8 @@ trade-offs.
 | ADR-007 | 2026-05-26 | Lazy init RAG in homily agent | ChromaDB + sentence-transformers are heavy (200ms+ startup) | First request is slower; error surfaces at runtime not at import |
 | ADR-008 | 2026-09-18 | Multiple chat shells over one OpenAI-compatible boundary (LibreChat + OpenWebUI + transitional WebSocket) | Shells own generic chat-product concerns; Prête keeps the agent runtime; each shell is independently replaceable | Two UIs to operate; the boundary contract must stay client-neutral; shell-specific auxiliary requests (titles, tags) must be disabled client-side |
 | ADR-009 | 2026-09-18 | Native UI: Chainlit 2.12.0 as a separate service (`packages/prete-chat`) importing the `chat_orchestrator.application` seam in-process, with its own PostgreSQL for users and conversation history | Keeps the OpenAI API as the interoperability boundary; the core never imports Chainlit and stays stateless; the native UI sees LangGraph tool events directly; a UI failure cannot take down `/v1`; dependency drift stays in the app's own lock | One more service and database to operate; the seam (`application.py`) is now the shared execution path and must stay behaviour-neutral for `/v1` |
-| ADR-010 | 2026-11-30 | [Official A2A 1.0 SDK](docs/adr/0010-official-a2a-sdk.md) | Remove duplicated protocol stack; keep domain logic and thin application policies | Coordinated wire cutover; production TLS and TCK gates |
+| ADR-010 | 2026-11-27 | [Make prete-chat the production chat](docs/adr/0010-prete-chat-production-ui.md) | Default Compose and Caddy route use Chainlit at the public chat hostname; legacy frontend, OpenWebUI, and LibreChat remain local development or rollback choices | Existing accounts and conversations are not migrated; each UI retains its own data store |
+| ADR-011 | 2026-11-30 | [Official A2A 1.0 SDK](docs/adr/0011-official-a2a-sdk.md) | Remove duplicated protocol stack; keep domain logic and thin application policies | Coordinated wire cutover; production TLS and TCK gates |
 
 ---
 
@@ -817,12 +832,16 @@ the complete list with detailed reproduction steps and fix recommendations.
 
 ## 14. Native UI — prete-chat (Chainlit)
 
-**Location**: `packages/prete-chat/` · **Port**: `127.0.0.1:3003` (container 8000)
-· **Overlay**: `deploy/chainlit/docker-compose.chainlit.yml`
+**Location**: `packages/prete-chat/` · **Port**: `127.0.0.1:3000` → container
+8000 · **Public route**: `https://chat.prete-a-porter.dev` via Caddy · **Local
+start**: `docker compose up -d --build` · **Production**: root Compose plus
+`deploy/a2a-tls/docker-compose.a2a-tls.yml`.
 
-A separate service that imports `chat_orchestrator.application` **in-process**. It
-never calls `/v1/*` and needs no `ORCHESTRATOR_API_KEY`; the core never imports
-Chainlit. Failures are isolated: a UI crash cannot take down the API.
+The default production UI imports `chat_orchestrator.application` **in-process**.
+It never calls `/v1/*` and needs no `ORCHESTRATOR_API_KEY`; the core never
+imports Chainlit. Failures are isolated: a UI crash cannot take down the API.
+The base Compose file uses HTTP between agents for local and CI use; production
+requires the TLS overlay and operator-provisioned certificates.
 
 | Module | Purpose |
 |---|---|
@@ -837,30 +856,40 @@ Chainlit. Failures are isolated: a UI crash cannot take down the API.
 | `scripts/create_user.py` | Operator provisioning (no stock signup) |
 
 **Persistence**: its own PostgreSQL (`prete-chat-db`, `postgres:17.6-alpine`;
-schema `deploy/chainlit/init.sql`) holding users, threads, steps, elements and
-feedbacks. Conversation history is canonical there; the core stores nothing.
-Deploy, upgrade and backup procedures live in `deploy/chainlit/README.md`.
+schema `deploy/chainlit/init.sql`) holding new production users, threads, steps,
+elements and feedbacks. Conversation history is canonical there; the core
+stores nothing. Legacy SQLite data is preserved, and no account or conversation
+migration runs. Deploy, upgrade and backup procedures live in
+`deploy/chainlit/README.md`.
 
 **Configuration**: `DATABASE_URL` (`postgresql+asyncpg://…` enables persistence
 **and** login; anything else keeps POC mode), `CHAINLIT_AUTH_SECRET`,
 `CHAINLIT_URL`, `PRETE_CHAT_DB_PASSWORD`, optional `OAUTH_GOOGLE_CLIENT_ID` /
 `OAUTH_GOOGLE_CLIENT_SECRET` and `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS`,
-`RATE_LIMIT_DB_PATH` (its own SQLite),
-plus the shared LLM/A2A/timeout/quota variables. Chainlit is pinned exactly.
+`RATE_LIMIT_DB_PATH` (its own SQLite), plus the shared LLM/A2A/timeout/quota
+variables. Runtime values belong in the ignored `.env`. For production, set
+`CHAINLIT_URL=https://chat.prete-a-porter.dev` and register
+`https://chat.prete-a-porter.dev/auth/oauth/google/callback` with Google. Google
+login requires both credentials and an explicit non-empty comma-separated
+allowlist; the app trims and lowercases entries and rejects wildcards. The
+operator controls this list. Chainlit is pinned exactly.
 
 Google login setup and linking semantics live in `deploy/chainlit/README.md`
 (“Optional Google login”). Keep the same normalized email identifier for both
 login paths; private password hashes stay server-side and the stored Google
 subject survives password logins.
 
-**Rollback**: stop the overlay (`docker compose … down prete-chat prete-chat-db`);
-the base stack is untouched. Unsetting `DATABASE_URL` runs the service without
-persistence and without login.
+**Local development / rollback clients**: with the default stack running, start
+OpenWebUI and the legacy frontend with `docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml up -d --build frontend openwebui`
+(ports 3001 and 3003). Add LibreChat at port 3002 with the `dev` profile and
+its overlay. These clients keep separate accounts and history; they do not
+migrate data into Chainlit.
 
 **Rules**: do not route OpenAI clients through Chainlit, and never import
-Chainlit from the core — `application.py` is the shared execution path. Open
-owner decisions (plan §29): provisioning for existing users, hostname/cutover
-versus OpenWebUI, retention, and acceptance of the preference controls.
+Chainlit from the core — `application.py` is the shared execution path. Public
+DNS, Google OAuth credentials and the explicit login allowlist are operator
+configuration. Retention and acceptance of the preference controls remain
+owner decisions (plan §29).
 
 ---
 
@@ -872,3 +901,4 @@ versus OpenWebUI, retention, and acceptance of the preference controls.
 | 2026-05-26 | Rewritten for accuracy: corrected config defaults, resolved issue statuses, removed Pinecone/stdio references, added arc42-style sections (constraints, ADRs, quality goals), linked code review report |
 | 2026-09-18 | Client boundary: LibreChat added as a second shell (`deploy/librechat/`) alongside OpenWebUI; `/v1` identity headers and timeout documented; ADR-008 added; stale checkpointer references removed |
 | 2026-09-18 | Native UI: Chainlit service (`packages/prete-chat`) with its own PostgreSQL, password auth, Italian UX, preferences and refinement actions; `application` seam extracted in chat-orchestrator; ADR-009; known issue #15 added; `prete-chat` added to both CI matrices |
+| 2026-11-27 | prete-chat becomes the default production UI at `chat.prete-a-porter.dev`; other clients use the `dev` profile and A2A Inspector uses the separate `debug` profile; Google OAuth callback and allowlist operations documented; ADR-010 added |

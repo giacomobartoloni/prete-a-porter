@@ -2,10 +2,11 @@
 
 import pytest
 from a2a.server.agent_execution import AgentExecutor
-from a2a.types import AgentSkill
+from a2a.types import AgentSkill, Role
 from fastapi.testclient import TestClient
 
 from prete_agent_support.auth import resolve_basic_auth_credentials
+from prete_agent_support.sdk_messages import structured_message
 from prete_agent_support.sdk_server import create_sdk_app
 
 DISPOSABLE_USER = "a2a-test"
@@ -116,6 +117,42 @@ def test_actual_sdk_routes_fail_closed_and_preserve_credentials(monkeypatch):
         assert response.json()["securitySchemes"]["basic"]["httpAuthSecurityScheme"]["scheme"] == "Basic"
         for method in ("SendMessage", "GetTask", "ListTasks", "CancelTask"):
             assert client.post("/", json={"jsonrpc": "2.0", "id": "test", "method": method}).status_code == 401
+
+
+def test_authenticated_principal_is_available_to_sdk_call_context(monkeypatch):
+    monkeypatch.setenv("A2A_BASIC_AUTH_USERNAME", DISPOSABLE_USER)
+    monkeypatch.setenv("A2A_BASIC_AUTH_PASSWORD", DISPOSABLE_PASS)
+    observed = []
+
+    class ContextExecutor(AgentExecutor):
+        async def execute(self, context, event_queue):
+            user = context.call_context.user
+            observed.append((user.is_authenticated, user.user_name))
+            await event_queue.enqueue_event(structured_message(
+                {"status": "success"}, role=Role.ROLE_AGENT,
+                context_id=context.context_id or "",
+            ))
+
+        async def cancel(self, context, event_queue):
+            raise AssertionError("This direct message cannot be cancelled")
+
+    sdk_app = create_sdk_app(
+        executor=ContextExecutor(), name="auth_test", description="Auth regression",
+        agent_url="http://testserver",
+        skills=[AgentSkill(id="test", name="Test", description="Test", tags=["test"])],
+    )
+    request = {
+        "jsonrpc": "2.0", "id": "principal", "method": "SendMessage",
+        "params": {"message": {"messageId": "principal", "role": "ROLE_USER",
+                   "parts": [{"data": {"operation": "capture"}}]}},
+    }
+
+    with TestClient(sdk_app) as client:
+        response = client.post("/", auth=(DISPOSABLE_USER, DISPOSABLE_PASS),
+                               headers={"A2A-Version": "1.0"}, json=request)
+
+    assert response.status_code == 200
+    assert observed == [(True, DISPOSABLE_USER)]
 
 
 def test_explicit_development_opt_in(monkeypatch):

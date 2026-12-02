@@ -13,9 +13,11 @@ from a2a.types import (
     SecurityRequirement, SecurityScheme, StringList,
 )
 from fastapi import FastAPI, Request, Response
+from starlette.authentication import SimpleUser
 
 from prete_agent_support.retention import BoundedTaskStore
 from prete_agent_support.auth import resolve_basic_auth_credentials
+from prete_agent_support.sdk_messages import JSON_MEDIA_TYPE
 
 
 def create_sdk_app(
@@ -31,7 +33,7 @@ def create_sdk_app(
             url=agent_url.rstrip("/") + "/", protocol_binding="JSONRPC", protocol_version="1.0",
         )],
         capabilities=AgentCapabilities(streaming=False, push_notifications=False),
-        default_input_modes=["application/json"], default_output_modes=["application/json"],
+        default_input_modes=[JSON_MEDIA_TYPE], default_output_modes=[JSON_MEDIA_TYPE],
         skills=skills,
     )
     if username is not None and password is not None:
@@ -61,9 +63,12 @@ def create_sdk_app(
 
         @app.middleware("http")
         async def authenticate(request: Request, call_next):
+            if request.url.path == "/health":
+                return await call_next(request)
             supplied = request.headers.get("authorization", "")
-            if request.url.path != "/health" and not compare_digest(supplied.encode(), expected.encode()):
+            if not compare_digest(supplied.encode(), expected.encode()):
                 return Response(status_code=401, headers={"WWW-Authenticate": "Basic"})
+            request.scope["user"] = SimpleUser(username)
             return await call_next(request)
 
     @app.get("/health")

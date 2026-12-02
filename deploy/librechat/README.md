@@ -1,10 +1,11 @@
 # LibreChat as a Prête-à-Porter client
 
-LibreChat is a **second chat shell** for the existing agent runtime, added
-alongside OpenWebUI and the legacy Next.js frontend. It owns generic chat
-concerns — accounts, conversation persistence, history, message rendering — and
-talks to the chat-orchestrator through the same authenticated
-OpenAI-compatible surface every other client uses.
+LibreChat is an alternative local client for the existing agent runtime. It is
+available for development or rollback evaluation alongside OpenWebUI and the
+legacy Next.js frontend; it is not the production chat interface. LibreChat
+owns its accounts, conversation persistence, history, and message rendering,
+and talks to the chat-orchestrator through the authenticated OpenAI-compatible
+surface.
 
 ```
 LibreChat ─┐
@@ -43,22 +44,25 @@ without a config-validation error before merging. Do not run `latest`.
    openssl rand -hex 16   # LIBRECHAT_CREDS_IV
    ```
 
-2. Start the overlay:
+2. With the default production stack running, start LibreChat from its `dev`
+   profile overlay:
 
    ```bash
-   docker compose -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d
+   docker compose --profile dev \
+     -f docker-compose.yml \
+     -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+     -f deploy/librechat/docker-compose.librechat.yml \
+     up -d --build librechat
    ```
 
-   This leaves the base stack untouched: `liturgy-agent`, `homily-agent`,
-   `chat-orchestrator`, `openwebui`, `frontend`, and `caddy` keep running.
+   This adds LibreChat and its MongoDB dependency to the running default stack.
+   The chat orchestrator dependency is supplied by that stack.
 
 3. Open `http://localhost:3002`, register the first account (it becomes the
    admin), and send *"Quali sono le letture di domenica prossima?"*.
 
-4. Production: point `librechat.prete-a-porter.dev` at the server, set
-   `LIBRECHAT_DOMAIN_CLIENT` / `LIBRECHAT_DOMAIN_SERVER` to
-   `https://librechat.prete-a-porter.dev`, and uncomment the `librechat` site
-   block in the root `Caddyfile`.
+The public Caddy route remains `chat.prete-a-porter.dev` → prete-chat. Keep
+LibreChat on its loopback port for local development or rollback evaluation.
 
 ## What LibreChat is allowed to own
 
@@ -116,8 +120,8 @@ this boundary.
 
 ```bash
 # 1. Compose parses and the new containers exist
-docker compose -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml config > /dev/null
-docker compose -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml ps
+docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/librechat/docker-compose.librechat.yml config > /dev/null
+docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/librechat/docker-compose.librechat.yml ps
 
 # 2. LibreChat started with a valid config (no zod schema error)
 docker logs librechat 2>&1 | tail -20
@@ -126,7 +130,7 @@ docker logs librechat 2>&1 | tail -20
 docker exec librechat node -e "fetch('http://chat-orchestrator:8000/v1/models',{headers:{Authorization:'Bearer '+process.env.ORCHESTRATOR_API_KEY}}).then(r=>r.text()).then(console.log)"
 
 # 4. One chat turn carries the identity headers
-docker compose logs chat-orchestrator | grep "Chat completion received"
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/librechat/docker-compose.librechat.yml logs chat-orchestrator | grep "Chat completion received"
 #    Look for conversation_id, user_id, stream=true, model=prete-a-porter
 ```
 
@@ -159,12 +163,16 @@ Full detail, including the reproduction commands, is in
 ## Rollback
 
 ```bash
-docker compose -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml down
+docker compose --profile dev \
+  -f docker-compose.yml \
+  -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  -f deploy/librechat/docker-compose.librechat.yml \
+  stop librechat librechat-mongodb
 ```
 
-Removing the overlay touches nothing else: OpenWebUI, the legacy frontend, the
-agents, and the RAG corpus are untouched. MongoDB data lives in the
-`deploy_librechat_mongo_data` volume; delete it only when abandoning the pilot.
+Stopping these two services leaves prete-chat, Caddy, the agents, and the RAG
+corpus running. MongoDB data lives in the `deploy_librechat_mongo_data` volume;
+delete it only when abandoning the pilot.
 
 ## Known gaps
 

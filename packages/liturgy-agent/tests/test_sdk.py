@@ -57,6 +57,24 @@ async def test_auth_validation_and_domain_dispatch(credentials):
 
 
 @pytest.mark.asyncio
+async def test_unsupported_media_type_uses_standard_rpc_error(credentials):
+    handler = AsyncMock()
+    app = create_liturgy_app(handler, agent_url=URL)
+    request = {
+        "jsonrpc": "2.0", "id": "unsupported-media", "method": "SendMessage",
+        "params": {"message": {"messageId": "unsupported-media", "role": "ROLE_USER",
+                   "parts": [{"raw": "dGNr", "mediaType": "application/x-unsupported-test"}]}},
+    }
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH) as http:
+            response = await http.post("/", headers={"A2A-Version": "1.0"}, json=request)
+
+    assert response.status_code == 200
+    assert response.json()["error"]["code"] == -32005
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_expected_deadline_and_unexpected_failure_are_distinct(credentials, caplog):
     async def handler(operation, params):
         if params["occasion"] == "mass":

@@ -25,12 +25,25 @@ packages/prete-chat/
 ## Running
 
 ```bash
-# Base stack plus native UI overlay (from the repository root)
-docker compose -f docker-compose.yml -f deploy/chainlit/docker-compose.chainlit.yml up -d --build
+# Local or CI stack (A2A uses HTTP)
+docker compose up -d --build
 
-# Native UI
-open http://localhost:3003
+# Production stack (provision A2A_TLS_DIR first; see deploy/chainlit/README.md)
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml up -d --build
+
+# Public production URL, when DNS and Caddy TLS are configured
+open https://chat.prete-a-porter.dev
+
+# Direct local access
+open http://localhost:3000
 ```
+
+OpenWebUI, the legacy Next.js frontend, and LibreChat are local development or
+rollback clients. With the default production stack running, start the first two
+and their dependencies with `docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml up -d --build frontend openwebui`
+(ports 3001 and 3003). LibreChat also needs the TLS and LibreChat overlays in
+[`deploy/librechat/README.md`](../../deploy/librechat/README.md). Caddy's public
+route continues to target prete-chat.
 
 ## Environment
 
@@ -41,11 +54,12 @@ open http://localhost:3003
 | `CHAT_REQUEST_TIMEOUT_SECONDS` | same wall-clock bound as `/v1` (default 180) |
 | `RATE_LIMIT_MESSAGES_PER_HOUR` / `_PER_DAY` | per-user quota, same defaults as `/v1` (5 / 20) |
 | `RATE_LIMIT_DB_PATH` | this container's own SQLite file; never shared with the orchestrator |
-| `DATABASE_URL` | `postgresql+asyncpg://…` enables persistence **and** login; anything else keeps POC mode (no history, no auth) |
-| `CHAINLIT_AUTH_SECRET` | signs the session cookie; required with persistence (`openssl rand -hex 32`) |
-| `CHAINLIT_URL` | public URL of the native UI (cookies, redirects) |
-| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | optional Google login; configure both and the email invitation list |
-| `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS` | comma-separated explicit invited Google emails; denies all when empty |
+| `PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS` | optional comma-separated exact email allowlist for this shell; empty by default and does not affect other shells |
+| `DATABASE_URL` | A valid `postgresql+asyncpg://…` enables persistence **and** login; unset or the legacy `file:…` URL keeps POC mode. An explicit empty or malformed value fails at startup. |
+| `CHAINLIT_AUTH_SECRET` | signs the session cookie; at least 32 bytes and required with persistence (`openssl rand -hex 32`) |
+| `CHAINLIT_URL` | public origin for cookies and redirects (`https://chat.prete-a-porter.dev` in production; `http://localhost:3000` locally) |
+| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | optional Google login; configure both credentials and a non-empty invitation list |
+| `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS` | comma-separated exact Google email allowlist; entries are trimmed and lowercased, wildcards are rejected, and an empty list admits nobody |
 | `LOG_LEVEL` / `LOG_JSON_FORMAT` | honoured here (`configure_logging()` is called at startup) |
 
 ## Persistence and users
@@ -55,6 +69,8 @@ layer in the service's own PostgreSQL database (schema:
 `deploy/chainlit/init.sql`, operations: `deploy/chainlit/README.md`). The
 orchestrator core stays stateless: only user/assistant text is reconstructed as
 model context on resume; tool steps, notices and the welcome message never are.
+Chainlit owns new production accounts and history. Existing legacy SQLite data
+is preserved, and no account or conversation migration runs automatically.
 
 Password accounts are operator-provisioned, with bcrypt hashes (cost 10) in the
 Chainlit user metadata. Optional Google login creates an account on the first

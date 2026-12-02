@@ -82,7 +82,7 @@ cd contracts && uv run pytest tests/ -v --no-docker
 | `test_rate_limiter.py` | 16 | `rate_limiter.py` | 1 |
 | `test_tools_liturgical_mapping.py` | 10 | `tools.py` (`_map_liturgical_data`) | 1 |
 | `test_tools_date_normalization.py` | 23 | `tools.py` (`_normalize_date`) | 1 |
-| `test_standard_client.py` (historical, retired in ADR-010) | 5 | original proprietary client | 1 |
+| `test_standard_client.py` (historical, retired in ADR-011) | 5 | original proprietary client | 1 |
 
 Two files are deliberately half-real: `test_graph_stateless.py` builds the **actual**
 compiled graph and replaces only `get_llm`, and `test_api_mounting.py` uses the

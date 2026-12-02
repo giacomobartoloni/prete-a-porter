@@ -14,7 +14,9 @@ from a2a.types import AgentSkill, InternalError, Role, UnsupportedOperationError
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from prete_agent_support.sdk_messages import InvalidAgentResult, read_object, structured_message
+from prete_agent_support.sdk_messages import (
+    InvalidAgentResult, read_object, require_json_message, structured_message,
+)
 from prete_agent_support.sdk_server import create_sdk_app
 from homily_agent.state import LiturgicalReading, UserPreferences
 
@@ -114,6 +116,7 @@ class HomilyExecutor(AgentExecutor):
         try:
             if context.message is None or context.message.role != Role.ROLE_USER:
                 raise InvalidAgentResult("Expected user message")
+            require_json_message(context.message)
             request = HomilyRequest.model_validate(read_object(context.message))
         except (ValidationError, InvalidAgentResult):
             result = {"status": "error", "error": "invalid_request"}

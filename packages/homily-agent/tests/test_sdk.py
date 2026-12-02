@@ -60,6 +60,24 @@ async def list_tasks(http):
 
 
 @pytest.mark.asyncio
+async def test_unsupported_media_type_uses_standard_rpc_error(credentials):
+    handler = AsyncMock()
+    app = create_homily_app(handler, agent_url=URL)
+    request = {
+        "jsonrpc": "2.0", "id": "unsupported-media", "method": "SendMessage",
+        "params": {"message": {"messageId": "unsupported-media", "role": "ROLE_USER",
+                   "parts": [{"raw": "dGNr", "mediaType": "application/x-unsupported-test"}]}},
+    }
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://homily.test", auth=AUTH) as http:
+            response = await http.post("/", headers=HEADERS, json=request)
+
+    assert response.status_code == 200
+    assert response.json()["error"]["code"] == -32005
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_real_graph_provider_cancelled_at_deadline(credentials):
     entered = asyncio.Event()
     cancelled = asyncio.Event()

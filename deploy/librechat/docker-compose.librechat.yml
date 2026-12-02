@@ -1,9 +1,9 @@
 # LibreChat — an additional OpenAI-compatible client for the chat-orchestrator.
 #
-# Additive overlay: OpenWebUI (chat.prete-a-porter.dev) and the legacy Next.js
-# frontend both keep running. Start it with:
+# Optional dev overlay: the public chat hostname remains routed to prete-chat.
+# OpenWebUI stays on 3001 and the legacy Next.js frontend on 3003. Start it with:
 #
-#   docker compose -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d
+#   docker compose --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d librechat
 #
 # LibreChat is pinned to v0.8.7. Do not point it at `latest`; bumping the tag is
 # a reviewed change — re-validate deploy/librechat/librechat.yaml first.
@@ -13,14 +13,14 @@
 
 services:
   librechat:
+    profiles: ["dev"]
     image: librechat/librechat:${LIBRECHAT_IMAGE_TAG:-v0.8.7}
     container_name: librechat
     restart: unless-stopped
     pull_policy: ${PULL_POLICY:-missing}
     ports:
-      # Host port 3002: 3000 is the legacy frontend, 3001 is OpenWebUI. Bound to
-      # loopback — the container is reached through Caddy or the internal
-      # network, never directly from the internet.
+      # Host port 3002: prete-chat is on 3000, OpenWebUI on 3001, and the legacy
+      # frontend on 3003. Bound to loopback — never directly from the internet.
       - "127.0.0.1:3002:3080"
     environment:
       - HOST=0.0.0.0
@@ -61,6 +61,7 @@ services:
       - preteaporter-network
 
   librechat-mongodb:
+    profiles: ["dev"]
     image: mongo:${LIBRECHAT_MONGO_TAG:-8.0.20}
     container_name: librechat-mongodb
     restart: unless-stopped

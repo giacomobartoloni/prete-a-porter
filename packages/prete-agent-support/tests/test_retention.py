@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from a2a.auth.user import User
 from a2a.server.context import ServerCallContext
 from a2a.types import ListTasksRequest, Task, TaskState, TaskStatus
 
@@ -13,14 +14,28 @@ def task(task_id, state=TaskState.TASK_STATE_FAILED, *, context_id="ctx"):
     return Task(id=task_id, context_id=context_id, status=TaskStatus(state=state))
 
 
+class NamedUser(User):
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    @property
+    def is_authenticated(self) -> bool:
+        return True
+
+    @property
+    def user_name(self) -> str:
+        return self._name
+
+
 def store(**kwargs):
-    return BoundedTaskStore(owner_resolver=lambda context: context.tenant, **kwargs)
+    return BoundedTaskStore(**kwargs)
 
 
 @pytest.mark.asyncio
 async def test_global_cap_is_owner_scoped_and_preserves_resumable_tasks():
     s = store(max_tasks=2)
-    a, b = ServerCallContext(tenant="a"), ServerCallContext(tenant="b")
+    a = ServerCallContext(user=NamedUser("a"))
+    b = ServerCallContext(user=NamedUser("b"))
     await s.save(task("active", TaskState.TASK_STATE_WORKING), a)
     await s.save(task("input", TaskState.TASK_STATE_INPUT_REQUIRED), a)
     await s.save(task("same"), a)

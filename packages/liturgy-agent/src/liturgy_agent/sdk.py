@@ -12,7 +12,9 @@ from a2a.types import AgentSkill, InternalError, Role, UnsupportedOperationError
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
-from prete_agent_support.sdk_messages import InvalidAgentResult, read_object, structured_message
+from prete_agent_support.sdk_messages import (
+    InvalidAgentResult, read_object, require_json_message, structured_message,
+)
 from prete_agent_support.sdk_server import create_sdk_app
 
 logger = logging.getLogger(__name__)
@@ -58,6 +60,7 @@ class LiturgyExecutor(AgentExecutor):
         try:
             if context.message is None or context.message.role != Role.ROLE_USER:
                 raise InvalidAgentResult("Expected message")
+            require_json_message(context.message)
             payload = read_object(context.message)
             request: ReadingsRequest | LectionaryRequest
             if payload.get("operation") == "get_readings":
