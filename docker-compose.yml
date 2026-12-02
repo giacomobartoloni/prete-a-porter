@@ -22,7 +22,7 @@ services:
       - ORCHESTRATOR_API_KEY=${ORCHESTRATOR_API_KEY}
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
       - A2A_BASIC_AUTH_PASSWORD=${A2A_BASIC_AUTH_PASSWORD:?A2A_BASIC_AUTH_PASSWORD is required}
-      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3003,http://localhost:3000}
       - CHAT_REQUEST_TIMEOUT_SECONDS=${CHAT_REQUEST_TIMEOUT_SECONDS:-180}
     depends_on:
       liturgy-agent:
@@ -130,9 +130,77 @@ services:
     networks:
       - preteaporter-network
 
-  # Frontend - Next.js Web UI on port 3000
+  # Native production UI — Chainlit with its own persistent PostgreSQL data layer.
+  prete-chat:
+    image: ghcr.io/giacomobartoloni/prete-a-porter-prete-chat:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    pull_policy: ${PULL_POLICY:-missing}
+    build:
+      context: .
+      dockerfile: packages/prete-chat/Dockerfile
+    container_name: prete-chat
+    ports:
+      - "127.0.0.1:3000:8000"
+    env_file:
+      - .env
+    environment:
+      # Chainlit uses its own PostgreSQL database rather than the legacy Prisma SQLite URL.
+      - DATABASE_URL=postgresql+asyncpg://chainlit:${PRETE_CHAT_DB_PASSWORD}@prete-chat-db:5432/chainlit
+      - CHAINLIT_AUTH_SECRET=${CHAINLIT_AUTH_SECRET}
+      - CHAINLIT_URL=${CHAINLIT_URL:-http://localhost:3000}
+      - A2A_LITURGY_URL=http://liturgy-agent:8001
+      - A2A_HOMILY_URL=http://homily-agent:8002
+      - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
+      - A2A_BASIC_AUTH_PASSWORD=${A2A_BASIC_AUTH_PASSWORD:?A2A_BASIC_AUTH_PASSWORD is required}
+      - CHAT_REQUEST_TIMEOUT_SECONDS=${CHAT_REQUEST_TIMEOUT_SECONDS:-180}
+      - RATE_LIMIT_DB_PATH=/app/data/rate_limiter.db
+      - RATE_LIMIT_MESSAGES_PER_HOUR=${RATE_LIMIT_MESSAGES_PER_HOUR:-5}
+      - RATE_LIMIT_MESSAGES_PER_DAY=${RATE_LIMIT_MESSAGES_PER_DAY:-20}
+      - PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS=${PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS:-}
+    volumes:
+      - prete-chat-data:/app/data
+    depends_on:
+      prete-chat-db:
+        condition: service_healthy
+      liturgy-agent:
+        condition: service_healthy
+      homily-agent:
+        condition: service_healthy
+    networks:
+      - preteaporter-network
+    healthcheck:
+      test: ["CMD", "uv", "run", "python", "-c", "import httpx; exit(0 if httpx.get('http://localhost:8000/health', timeout=5.0).status_code == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+
+  # PostgreSQL for Chainlit's users, threads, steps, elements and feedbacks.
+  prete-chat-db:
+    image: postgres:17.6-alpine
+    container_name: prete-chat-db
+    restart: unless-stopped
+    pull_policy: ${PULL_POLICY:-missing}
+    environment:
+      - POSTGRES_USER=chainlit
+      - POSTGRES_PASSWORD=${PRETE_CHAT_DB_PASSWORD}
+      - POSTGRES_DB=chainlit
+    volumes:
+      - prete-chat-db-data:/var/lib/postgresql/data
+      - ./deploy/chainlit/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - preteaporter-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chainlit -d chainlit"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Legacy frontend - Next.js Web UI on port 3003 (dev profile)
   # Chat interface connecting to chat-orchestrator via WebSocket
   frontend:
+    profiles: ["dev"]
     image: ghcr.io/giacomobartoloni/prete-a-porter-frontend:${IMAGE_TAG:-latest}
     restart: unless-stopped
     pull_policy: ${PULL_POLICY:-missing}
@@ -140,14 +208,14 @@ services:
       context: frontend
       dockerfile: Dockerfile
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3003:3000"
     environment:
-      - WS_URL=${WS_URL:-ws://chat-orchestrator:8000/ws/chat}
+      - WS_URL=${WS_URL:-ws://localhost:8000/ws/chat}
       - ORCHESTRATOR_URL=http://chat-orchestrator:8000
       - WS_JWT_SECRET=${WS_JWT_SECRET}
       - AUTH_SECRET=${AUTH_SECRET}
       - AUTH_TRUST_HOST=true
-      - AUTH_URL=${AUTH_URL:-https://chat.prete-a-porter.dev}
+      - AUTH_URL=${AUTH_URL:-http://localhost:3003}
       - DATABASE_URL=file:../data/dev.db
     depends_on:
       chat-orchestrator:
@@ -157,8 +225,8 @@ services:
     volumes:
       - frontend-db:/app/data
 
-  # Caddy - Reverse proxy with automatic TLS (Let's Encrypt)
-  # Routes: /ws/* → chat-orchestrator, /* → frontend
+  # Caddy - Default reverse proxy with automatic TLS (Let's Encrypt)
+  # Routes are defined in Caddyfile.
   # Ports 80/443 must be open in the Hetzner cloud firewall
   caddy:
     image: caddy:2-alpine
@@ -170,28 +238,26 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - frontend
-      - chat-orchestrator
-      - openwebui
+      prete-chat:
+        condition: service_started
     networks:
       preteaporter-network:
-        # The app makes self-referential requests to its public URL (next-auth middleware
-        # session checks, next-intl rewrites). Resolve that name to Caddy inside the
-        # network so those calls complete instead of leaving the bridge and failing.
+        # Resolve the public chat hostname to this proxy for containers on the network.
         aliases:
           - chat.prete-a-porter.dev
     restart: unless-stopped
 
   # OpenWebUI — chat frontend for the chat-orchestrator's OpenAI-compatible API
   openwebui:
+    profiles: ["dev"]
     # v0.11.x is the first minor release line that reads DEFAULT_INTERFACE_SETTINGS;
     # v0.10.2 silently ignored it. Pin the latest 0.11 patch (security/access-control
     # fixes in v0.11.4); bumping past 0.11 requires re-checking the keys below.
     image: ghcr.io/open-webui/open-webui:v0.11.4
     container_name: openwebui
     ports:
-      # Loopback only: public traffic goes through Caddy. Host port 3001 while
-      # the Next.js frontend still owns 3000; after cutover, move to 127.0.0.1:3000.
+      # Loopback-only dev UI. prete-chat owns 3000; OpenWebUI stays on 3001
+      # alongside the legacy frontend on 3003.
       - "127.0.0.1:3001:8080"
     environment:
       - OPENAI_API_BASE_URL=http://chat-orchestrator:8000/v1
@@ -243,6 +309,7 @@ services:
   # Access at http://localhost:8080, then enter http://liturgy-agent:8001
   # Port 8080 is blocked by Hetzner firewall in production
   a2a-inspector:
+    profiles: ["dev"]
     image: a2a-inspector
     ports:
       - "127.0.0.1:8080:8080"
@@ -250,6 +317,8 @@ services:
       - preteaporter-network
 
 volumes:
+  prete-chat-data:
+  prete-chat-db-data:
   openwebui_data:
   frontend-db:
   caddy_data:

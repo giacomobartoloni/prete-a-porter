@@ -21,6 +21,29 @@ class TestDatabaseUrl:
         monkeypatch.delenv("DATABASE_URL", raising=False)
         assert config.database_url() is None
 
+    @pytest.mark.parametrize("database_url", ["", "   "])
+    def test_explicit_empty_url_fails_instead_of_disabling_persistence(self, monkeypatch, database_url):
+        monkeypatch.setenv("DATABASE_URL", database_url)
+        with pytest.raises(config.ConfigurationError):
+            config.database_url()
+
+    @pytest.mark.parametrize(
+        "database_url",
+        [
+            "postgres://chainlit:pw@db:5432/chainlit",
+            "postgresql+asyncpg://chainlit@db:5432/chainlit",
+            "postgresql+asyncpg://:pw@db:5432/chainlit",
+            "postgresql+asyncpg://chainlit:pw@:5432/chainlit",
+            "postgresql+asyncpg://chainlit:pw@db:5432/",
+            "postgresql+asyncpg://chainlit:pw@db:invalid/chainlit",
+            "postgresql+asyncpg://chainlit:pw@db:0/chainlit",
+        ],
+    )
+    def test_malformed_postgres_url_fails_instead_of_disabling_persistence(self, monkeypatch, database_url):
+        monkeypatch.setenv("DATABASE_URL", database_url)
+        with pytest.raises(config.ConfigurationError):
+            config.database_url()
+
 
 class TestValidate:
     def test_persistence_without_auth_secret_fails_loudly(self, monkeypatch):
@@ -31,8 +54,15 @@ class TestValidate:
 
     def test_persistence_with_auth_secret_is_valid(self, monkeypatch):
         monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://chainlit:pw@db:5432/chainlit")
-        monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "secret")
+        monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "a" * 64)
         config.validate()
+
+    @pytest.mark.parametrize("secret", ["secret", "change-this-secret", "a" * 31])
+    def test_persistence_with_short_auth_secret_fails_loudly(self, monkeypatch, secret):
+        monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://chainlit:pw@db:5432/chainlit")
+        monkeypatch.setenv("CHAINLIT_AUTH_SECRET", secret)
+        with pytest.raises(config.ConfigurationError):
+            config.validate()
 
     def test_poc_mode_needs_no_auth_secret(self, monkeypatch):
         monkeypatch.delenv("DATABASE_URL", raising=False)

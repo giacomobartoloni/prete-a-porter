@@ -110,7 +110,7 @@ async def test_existing_password_account_links_without_exposing_credentials(goog
 @pytest.fixture
 def oauth_env(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pw@db/app")
-    monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "test-secret")
+    monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "test-session-secret-" + "x" * 48)
     monkeypatch.setenv("CHAINLIT_URL", "http://localhost:3003")
     monkeypatch.setenv("OAUTH_GOOGLE_CLIENT_ID", "test-client")
     monkeypatch.setenv("OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
@@ -127,6 +127,14 @@ def oauth_env(monkeypatch):
         ("DATABASE_URL", ""),
         ("CHAINLIT_URL", ""),
         ("CHAINLIT_URL", "https://app.example.com/auth"),
+        ("CHAINLIT_URL", "https://app.example.com:invalid"),
+        ("CHAINLIT_URL", "https://app.example.com:70000"),
+        ("CHAINLIT_URL", "https://app.example.com:0"),
+        ("CHAINLIT_URL", "https://bad host.example"),
+        ("CHAINLIT_URL", "https://@example.org"),
+        ("CHAINLIT_URL", "https://exa\nmple.example"),
+        ("CHAINLIT_URL", "https://app.example.com?"),
+        ("CHAINLIT_URL", "https://app.example.com#"),
         ("CHAINLIT_URL", "http://public.example.com"),
     ],
 )
