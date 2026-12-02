@@ -83,7 +83,8 @@ def validate() -> None:
         ConfigurationError: persistence is enabled but no session secret is
             present, so every login would crash with an AssertionError inside
             Chainlit's JWT module; or optional Google login lacks its credential
-            pair, persistence, invitations or callback origin.
+            pair, persistence, invitations or callback origin; or the quota exemption
+            list contains an invalid email.
     """
     if persistence_enabled() and auth_secret() is None:
         raise ConfigurationError(

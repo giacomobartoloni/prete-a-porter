@@ -8,7 +8,10 @@ from chat_orchestrator.rate_limiter import RateLimitResult
 from prete_chat import config, runner
 
 
-@pytest.mark.parametrize("raw, expected", [("", set()), (" , A@Example.com , a@example.com, B@example.com ", {"a@example.com", "b@example.com"})])
+@pytest.mark.parametrize(
+    "raw, expected",
+    [("", set()), (" , A@Example.com , a@example.com, B@example.com ", {"a@example.com", "b@example.com"})],
+)
 def test_quota_exempt_emails_normalized(monkeypatch, raw, expected):
     monkeypatch.setenv("PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS", raw)
     assert config.rate_limit_exempt_emails() == expected
@@ -31,7 +34,10 @@ async def test_exempt_user_never_consumes_quota(monkeypatch):
     get_limiter.assert_not_awaited()
 
 
-@pytest.mark.parametrize("allowlist, identity", [("", "admin@example.com"), ("admin@example.com", "other@example.com"), ("admin@example.com", "anonymous")])
+@pytest.mark.parametrize(
+    "allowlist, identity",
+    [("", "admin@example.com"), ("admin@example.com", "other@example.com"), ("admin@example.com", "anonymous")],
+)
 async def test_non_exempt_user_uses_original_quota_key(monkeypatch, allowlist, identity):
     monkeypatch.setenv("PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS", allowlist)
     expected = RateLimitResult(ok=False, limits={})

@@ -3,7 +3,7 @@
 # Optional dev overlay: the public chat hostname remains routed to prete-chat.
 # OpenWebUI stays on 3001 and the legacy Next.js frontend on 3003. Start it with:
 #
-#   docker compose --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d
+#   docker compose --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d librechat
 #
 # LibreChat is pinned to v0.8.7. Do not point it at `latest`; bumping the tag is
 # a reviewed change — re-validate deploy/librechat/librechat.yaml first.

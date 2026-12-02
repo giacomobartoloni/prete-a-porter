@@ -102,7 +102,7 @@ original deployment directory. Start the new service and its dependencies first:
 ```bash
 docker compose up -d --build prete-chat
 docker compose ps
-curl --fail http://localhost:3000/health
+curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://localhost:3000/health
 ```
 
 For prebuilt images use the equivalent `up -d --no-build` with the tested image

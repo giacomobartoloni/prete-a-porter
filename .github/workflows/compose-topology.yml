@@ -1,0 +1,96 @@
+name: Compose Topology
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  compose-topology:
+    runs-on: ubuntu-latest
+    env:
+      A2A_BASIC_AUTH_USERNAME: compose-test
+      A2A_BASIC_AUTH_PASSWORD: compose-test-password
+      PRETE_CHAT_DB_PASSWORD: compose-test-password
+      CHAINLIT_AUTH_SECRET: compose-test-secret-not-for-production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render Compose models with non-secret fixtures
+        run: |
+          docker compose --env-file .env.example config --no-env-resolution --format json > /tmp/compose-default.json
+          docker compose --env-file .env.example --profile dev config --no-env-resolution --format json > /tmp/compose-dev.json
+          docker compose --env-file .env.example --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml config --no-env-resolution --format json > /tmp/compose-librechat.json
+      - name: Verify default and development service boundaries
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          def model(name):
+              return json.loads(Path(f"/tmp/compose-{name}.json").read_text())
+
+          def port(services, name, host, target):
+              assert any(
+                  str(p.get("published")) == str(host)
+                  and p["target"] == target
+                  and p.get("host_ip") == "127.0.0.1"
+                  for p in services[name]["ports"]
+              ), name
+
+          default = model("default")
+          services = default["services"]
+          assert set(services) == {
+              "chat-orchestrator", "liturgy-agent", "homily-agent",
+              "prete-chat", "prete-chat-db", "caddy",
+          }
+          port(services, "prete-chat", 3000, 8000)
+          assert "ports" not in services["prete-chat-db"]
+          assert set(services["prete-chat"]["depends_on"]) == {
+              "prete-chat-db", "liturgy-agent", "homily-agent",
+          }
+          assert set(services["caddy"]["depends_on"]) == {"prete-chat"}
+          assert {"frontend-db", "openwebui_data", "prete-chat-data",
+                  "prete-chat-db-data"} <= set(default["volumes"])
+
+          dev = model("dev")["services"]
+          port(dev, "frontend", 3003, 3000)
+          port(dev, "openwebui", 3001, 8080)
+          assert dev["frontend"]["environment"]["AUTH_URL"] == "http://localhost:3003"
+          assert dev["frontend"]["environment"]["WS_URL"] == "ws://localhost:8000/ws/chat"
+          assert "http://localhost:3003" in dev["chat-orchestrator"]["environment"]["CORS_ORIGINS"].split(",")
+          assert dev["openwebui"]["image"].endswith(":v0.11.4")
+          assert "a2a-inspector" in dev
+
+          librechat = model("librechat")["services"]
+          port(librechat, "librechat", 3002, 3080)
+          assert "librechat-mongodb" in librechat
+          assert "ports" not in librechat["librechat-mongodb"]
+          assert set(librechat["caddy"]["depends_on"]) == {"prete-chat"}
+          PY
+      - name: Validate production Caddy route
+        run: |
+          docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile > /tmp/caddy.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          def walk(value):
+              if isinstance(value, dict):
+                  yield value
+                  for child in value.values():
+                      yield from walk(child)
+              elif isinstance(value, list):
+                  for child in value:
+                      yield from walk(child)
+
+          config = json.loads(Path("/tmp/caddy.json").read_text())
+          proxies = [node for node in walk(config) if node.get("handler") == "reverse_proxy"]
+          assert len(proxies) == 1
+          assert proxies[0]["upstreams"] == [{"dial": "prete-chat:8000"}]
+          assert any(node.get("host") == ["chat.prete-a-porter.dev"] for node in walk(config))
+          PY

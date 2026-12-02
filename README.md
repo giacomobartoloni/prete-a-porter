@@ -59,8 +59,9 @@ checkpointer exists.
 git clone https://github.com/giacomobartoloni/prete-a-porter.git
 cd prete-a-porter
 
-# 2. Copy environment template and configure
+# 2. Copy environment template and configure required values before startup
 cp .env.example .env
+# Edit .env privately; see the required variables below.
 
 # 3. Create the persistent data directory
 mkdir -p data
@@ -68,14 +69,17 @@ mkdir -p data
 # 4. Start the default production stack
 docker compose up -d --build
 
-# 5. Wait until the orchestrator reports healthy
-until curl -sf localhost:8000/health > /dev/null; do sleep 2; done; echo ready
+# 5. Check readiness of the production UI (and API for alternative clients)
+curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://localhost:3000/health
+curl --fail http://localhost:8000/health
 ```
 
 Open **https://chat.prete-a-porter.dev** when the hostname points to this server
 and ports 80/443 are reachable. For direct local access, open
 **http://localhost:3000**. Copy `.env.example` to the ignored `.env`; keep
-runtime credentials there.
+runtime credentials there. For the public deployment set
+`CHAINLIT_URL=https://chat.prete-a-porter.dev` before startup; local development
+uses `http://localhost:3000`.
 
 ### Required in `.env`
 
