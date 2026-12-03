@@ -71,6 +71,18 @@ def _apply_spoken_duration(preferences: dict, *, source_text: str | None = None)
 
 _COUNT = r"(\d{1,3}(?:[.,]\d{3})|\d{1,4})"
 _WORD_UNIT = r"(?:parole|words)\b"
+_SUBPART_REQUEST_TEXT = (
+    r"(?:preghiera|prayer|introduzione|introduction|conclusione|conclusion|sezione|section|"
+    r"paragrafo|paragraph|citazione|citazioni|citation|citations|quote|quotes|esempio|example|"
+    r"parabola|parable|metafora|metaphor|riflessione|reflection|applicazione|application)"
+)
+_SUBPART_REQUEST = re.compile(rf"\b{_SUBPART_REQUEST_TEXT}\b", re.IGNORECASE)
+_STRUCTURAL_SUBPART_REQUEST = re.compile(
+    r"\b(?:preghiera|prayer|introduzione|introduction|conclusione|conclusion|sezione|section|"
+    r"paragrafo|paragraph|citazione|citazioni|citation|citations|quote|quotes)\b",
+    re.IGNORECASE,
+)
+_HOMILY_REQUEST = re.compile(r"\b(?:omelia|homily)\b", re.IGNORECASE)
 
 
 def _word_count_value(value: str) -> int:
@@ -82,8 +94,7 @@ def _explicit_word_constraints(text: str) -> dict[str, int]:
     constraints: dict[str, int] = {}
     clauses = re.split(r"(?<!\d)[,;.!?]|[,;.!?](?!\d)", text)
     for clause in clauses:
-        clause = clause.strip()
-        if re.search(r"\b(?:preghiera|prayer|introduzione|introduction|conclusione|conclusion|sezione|section|paragrafo|paragraph)\b", clause, re.IGNORECASE):
+        if not clause.strip():
             continue
         patterns = (
             rf"\b(?:massimo|al massimo|max(?:imum)?|non oltre|no more than|senza superare|non superare)\s+(?:di\s*)?{_COUNT}\s*{_WORD_UNIT}",
@@ -91,8 +102,9 @@ def _explicit_word_constraints(text: str) -> dict[str, int]:
             rf"\b(?:omelia|homily)\b\s+(?:per\s+(?:i\s+|the\s+)?(?:bambini|children|kids|ragazzi|youth|adulti|adults)\s+)?(?:di|da|in|of)?\s*{_COUNT}\s*{_WORD_UNIT}",
         )
         for index, pattern in enumerate(patterns):
-            match = re.search(pattern, clause, re.IGNORECASE)
-            if match:
+            for match in re.finditer(pattern, clause, re.IGNORECASE):
+                if _is_subpart_word_constraint(clause, match.start(), match.end()):
+                    continue
                 count = _word_count_value(match.group(1))
                 if index == 0:
                     constraints["max_word_count"] = min(count, constraints.get("max_word_count", count))
@@ -107,6 +119,55 @@ def _explicit_word_constraints(text: str) -> dict[str, int]:
         if match:
             constraints.setdefault("target_word_count", _word_count_value(match.group(1)))
     return constraints
+
+
+def _is_subpart_word_constraint(clause: str, start: int, end: int) -> bool:
+    """Exclude a count scoped to a named homily part while keeping later global limits."""
+    before = clause[:start]
+    after = clause[end:]
+    previous_subparts = list(_SUBPART_REQUEST.finditer(before))
+    previous_homilies = list(_HOMILY_REQUEST.finditer(before))
+    if previous_subparts and (
+        not previous_homilies or previous_subparts[-1].start() > previous_homilies[-1].start()
+    ):
+        subpart = previous_subparts[-1]
+        connector = before[subpart.end() :]
+        connector_words = re.findall(r"\b[\w'-]+\b", connector.casefold())
+        local_link = re.search(
+            r"\b(?:di|da|con|per|for|of|with|usa|use|dedica|dedicate|al|alla|ai|alle|"
+            r"massimo|max|maximum)\s*$",
+            connector,
+            re.I,
+        )
+        local_prefix = re.search(
+            r"\b(?:per|for|in|to)\s+(?:(?:il|lo|la|l['’]|the|a|an)\s*)?$",
+            before[: subpart.start()],
+            re.I,
+        )
+        global_bound = re.match(
+            r"\s*(?:senza\s+superare|non\s+superare|non\s+oltre|no\s+more\s+than)\b",
+            clause[start:],
+            re.I,
+        )
+        explicit_section = _STRUCTURAL_SUBPART_REQUEST.fullmatch(subpart.group())
+        if len(connector_words) <= 8 and not {"omelia", "homily", "parole", "words"}.intersection(
+            connector_words
+        ) and not re.search(r"\d", connector) and (
+            local_prefix or ((not connector_words or local_link) and (not global_bound or explicit_section))
+        ):
+            return True
+
+    scope_after = re.match(
+        rf"\s*(?:(?:soltanto|solo|only)\s+)?"
+        rf"(?:(?:in\s+totale|in\s+total|totale|totali|total|overall|complessiv[ei])\s+)?"
+        rf"(?:(?:per|for|in|within|of|to|nel|nella|nei|nelle|del|della|delle|dei|al|alla|ai|alle)\s+|"
+        rf"(?:all|nell)['’])"
+        rf"(?:(?:il|lo|la|l['’]|the|a|an)\s*)?"
+        rf"(?:(?:sola|solo|only|finale|final)\s+)?{_SUBPART_REQUEST_TEXT}\b",
+        after,
+        re.IGNORECASE,
+    )
+    return scope_after is not None
 
 
 _HOMILY_DURATION_RE = re.compile(

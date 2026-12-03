@@ -257,6 +257,18 @@ async def compose(llm: Any, request: dict) -> tuple[GeneratedHomily, list[str]]:
         except Exception as error:
             logger.warning("Homily model request failed (%s)", type(error).__name__)
             raise RuntimeError("The homily model is unavailable. Please try again later.") from None
+        response_metadata = getattr(response, "response_metadata", None)
+        metadata = response_metadata if isinstance(response_metadata, dict) else {}
+        finish_reason = metadata.get("finish_reason")
+        normalized_finish_reason = metadata.get("normalized_finish_reason")
+        stop_reason = metadata.get("stop_reason")
+        if normalized_finish_reason == "length" or (
+            isinstance(finish_reason, str) and finish_reason.casefold() in {"length", "max_tokens"}
+        ) or (
+            isinstance(stop_reason, str) and stop_reason.casefold() == "max_tokens"
+        ):
+            logger.warning("Homily model output limit reached")
+            raise HomilyOutputLimitError()
         try:
             draft = _decode(response.content)
         except (ValueError, TypeError, AttributeError) as error:

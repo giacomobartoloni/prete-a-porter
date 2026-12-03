@@ -291,6 +291,72 @@ async def test_provider_output_limit_crosses_real_graph_as_structured_error(cred
 
 
 @pytest.mark.asyncio
+async def test_chat_model_length_metadata_crosses_sdk_as_output_limit(credentials, caplog):
+    private_output = "private partial homily prose"
+    calls = []
+
+    class TruncatedModel:
+        async def ainvoke(self, messages):
+            calls.append(messages)
+            return AIMessage(
+                content=private_output,
+                response_metadata={"finish_reason": "length"},
+            )
+
+    app = create_homily_app(handler_with(TruncatedModel()), agent_url=URL)
+    with caplog.at_level(logging.WARNING):
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH
+            ) as http:
+                response = await http.post(
+                    "/", headers=HEADERS, json=rpc(preferences={"target_word_count": 1800})
+                )
+
+    assert response.status_code == 200
+    result = response.json()["result"]["message"]["parts"][0]["data"]
+    assert result == {
+        "status": "error",
+        "error": "output_token_limit",
+        "message": "The model response reached its output limit before it could return a complete homily.",
+    }
+    assert len(calls) == 1
+    assert private_output not in response.text
+    assert private_output not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_anthropic_stop_reason_crosses_sdk_as_output_limit(credentials, caplog):
+    private_output = "private partial homily prose"
+    calls = []
+
+    class TruncatedModel:
+        async def ainvoke(self, messages):
+            calls.append(messages)
+            return AIMessage(
+                content=private_output,
+                response_metadata={"stop_reason": "max_tokens"},
+            )
+
+    app = create_homily_app(handler_with(TruncatedModel()), agent_url=URL)
+    with caplog.at_level(logging.WARNING):
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH
+            ) as http:
+                response = await http.post(
+                    "/", headers=HEADERS, json=rpc(preferences={"target_word_count": 1800})
+                )
+
+    assert response.status_code == 200
+    result = response.json()["result"]["message"]["parts"][0]["data"]
+    assert result["error"] == "output_token_limit"
+    assert len(calls) == 1
+    assert private_output not in response.text
+    assert private_output not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_tcp_client_disconnect_is_bounded_by_server_deadline(credentials):
     import socket
 

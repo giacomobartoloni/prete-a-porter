@@ -166,20 +166,29 @@ def requested_reading_dates(
     prior_dates: set[str] | None = None,
     *,
     today: str | None = None,
+    successful_turn_dates: set[str] | None = None,
 ) -> set[str]:
-    """Resolve requested reading dates while keeping a single target stable across retries."""
+    """Resolve reading dates from user pins and concrete graph tool history."""
     today = today or date.today().isoformat()
     prior_dates = prior_dates or set()
+    successful_turn_dates = successful_turn_dates or set()
     user_text = _reading_date_request_text(user_text)
-    dates = set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", user_text))
-    today_requested = is_today_readings_request(user_text)
-    if today_requested:
-        dates.add(today)
-    if is_tomorrow_readings_request(user_text):
-        dates.add((date.fromisoformat(today) + timedelta(days=1)).isoformat())
+    dates = explicit_reading_date_targets(user_text, today=today)
+    explicit_dates = set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", user_text))
+    multiple_targets = _has_multiple_reading_targets(user_text, explicit_dates)
+    natural_date_intent = user_requested_natural_date(user_text) is True
 
     reading_calls = [call for call in tool_calls if call.get("name") == "get_liturgical_readings"]
+    call_dates = _reading_call_dates(reading_calls)
+    multiple_call_dates = len(call_dates) > 1
     pinned_date = pinned_reading_date(user_text, prior_dates, today=today)
+    user_date_targets = set(dates)
+    multiple_explicit_targets = multiple_targets and len(user_date_targets) > 1
+    date_matches_user = {
+        requested_date: requested_date in user_date_targets
+        or user_requested_natural_date(user_text, requested_date) is True
+        for requested_date in call_dates
+    }
     if pinned_date:
         return {pinned_date}
     if reading_calls:
@@ -188,11 +197,46 @@ def requested_reading_dates(
             for call in reading_calls
             if (requested_date := _requested_date_identity(call.get("args", {}).get("date"))) is not None
             and (
+                not multiple_explicit_targets
+                or date_matches_user.get(requested_date, False)
+            )
+            and (
+                not natural_date_intent
+                or date_matches_user.get(requested_date, False)
+            )
+            and (
                 requested_date != today
-                or today_requested
+                or requested_date in user_date_targets
+                or date_matches_user.get(requested_date, False)
+                or (
+                    not multiple_explicit_targets
+                    and (
+                        multiple_call_dates
+                        or any(previous_date != requested_date for previous_date in successful_turn_dates)
+                    )
+                )
             )
         )
     return dates | prior_dates
+
+
+def requested_reading_date_matches_user(user_text: str, iso_date: str, *, today: str | None = None) -> bool:
+    """Match one concrete lookup against the user's explicitly stated date targets."""
+    return iso_date in explicit_reading_date_targets(user_text, today=today) or (
+        user_requested_natural_date(user_text, iso_date) is True
+    )
+
+
+def explicit_reading_date_targets(user_text: str, *, today: str | None = None) -> set[str]:
+    """Return ISO dates stated directly or via the existing today/tomorrow forms."""
+    today = today or date.today().isoformat()
+    user_text = _reading_date_request_text(user_text)
+    dates = set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", user_text))
+    if is_today_readings_request(user_text):
+        dates.add(today)
+    if is_tomorrow_readings_request(user_text):
+        dates.add((date.fromisoformat(today) + timedelta(days=1)).isoformat())
+    return dates
 
 
 def pinned_reading_date(
@@ -248,17 +292,32 @@ def _has_multiple_reading_targets(user_text: str, explicit_dates: set[str]) -> b
     return len(date_targets) > 1
 
 
+def _reading_call_dates(tool_calls: list[dict]) -> set[str]:
+    return {
+        requested_date
+        for call in tool_calls
+        if (requested_date := _requested_date_identity(call.get("args", {}).get("date"))) is not None
+    }
+
+
 def user_requested_natural_date(user_text: str, iso_date: str | None = None) -> bool | None:
     """Match a liturgical date phrase; return None if the user did not request one."""
     user_text = _reading_date_request_text(user_text)
     months = "|".join(ITALIAN_MONTHS)
-    match = re.search(
+    date_pattern = re.compile(
         rf"\b(?:domenica\s+|(?:messa|omelia|letture|lettura|celebrazione)\s+(?:di|del|per)\s+(?:(?:il|la)\s+)?)"
         rf"(?P<day>\d{{1,2}})\s+(?P<month>{months})(?:\s+(?P<year>\d{{4}}))?\b",
-        user_text,
         re.IGNORECASE,
     )
-    if not match:
+    matches = list(date_pattern.finditer(user_text))
+    if matches and re.search(r"\b(?:confronta|confrontare|confronto|compare)\b", user_text, re.IGNORECASE):
+        comparison_continuations = re.compile(
+            rf"\b(?:con|e)\s+quell[oaie]\s+(?:di|del|per)\s+"
+            rf"(?P<day>\d{{1,2}})\s+(?P<month>{months})(?:\s+(?P<year>\d{{4}}))?\b",
+            re.IGNORECASE,
+        )
+        matches.extend(comparison_continuations.finditer(user_text))
+    if not matches:
         return None
     if iso_date is None:
         return True
@@ -266,10 +325,12 @@ def user_requested_natural_date(user_text: str, iso_date: str | None = None) -> 
         target = date.fromisoformat(iso_date)
     except ValueError:
         return False
-    day = int(match.group("day"))
-    month = ITALIAN_MONTHS.index(match.group("month").casefold()) + 1
-    year = match.group("year")
-    return target.day == day and target.month == month and (year is None or target.year == int(year))
+    return any(
+        target.day == int(match.group("day"))
+        and target.month == ITALIAN_MONTHS.index(match.group("month").casefold()) + 1
+        and (match.group("year") is None or target.year == int(match.group("year")))
+        for match in matches
+    )
 
 
 def _reading_date_request_text(user_text: str) -> str:

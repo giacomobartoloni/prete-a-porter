@@ -19,10 +19,13 @@ from .config import SYSTEM_PROMPT, get_llm
 from .context import (
     context_from_homily_result,
     context_from_readings_result,
+    _reading_call_dates,
+    explicit_reading_date_targets,
     json_object,
     merge_preferences,
     parse_liturgical_context,
     pinned_reading_date,
+    requested_reading_date_matches_user,
     requested_reading_dates,
     should_select_readings_context,
     stable_preferences,
@@ -111,20 +114,31 @@ def _turn_requested_dates(
     messages: list[object],
     tool_calls: list[dict],
     prior_dates: set[str] | None = None,
-) -> tuple[set[str], str]:
+    *,
+    today: str,
+) -> tuple[set[str], str, set[str]]:
     user_index = max(
         (index for index, message in enumerate(messages) if getattr(message, "type", None) in {"human", "user"}),
         default=-1,
     )
     user_text = str(messages[user_index].content) if user_index >= 0 else ""
+    successful_turn_dates = {
+        context["date"]
+        for message in messages[user_index + 1 :]
+        if getattr(message, "type", None) == "tool"
+        and getattr(message, "name", None) == "get_liturgical_readings"
+        and (context := context_from_readings_result(getattr(message, "content", None))) is not None
+    }
     return (
         requested_reading_dates(
             user_text,
             tool_calls,
             prior_dates,
-            today=datetime.now().date().isoformat(),
+            today=today,
+            successful_turn_dates=successful_turn_dates,
         ),
         user_text,
+        successful_turn_dates,
     )
 
 
@@ -172,6 +186,10 @@ def _reading_request_identity(tool_args: dict) -> tuple[str, str] | None:
     return occasion, day
 
 
+def _requested_readings_unavailable(message: str) -> dict[str, str]:
+    return {"status": "error", "error": "requested_readings_unavailable", "message": message}
+
+
 def _generation_has_failed_readings(
     tool_args: dict,
     requested_dates: set[str],
@@ -201,6 +219,7 @@ def _pin_homily_readings(
     *,
     force_context: bool = False,
     user_text: str = "",
+    today: str | None = None,
 ) -> bool:
     """Pin same-occasion generation to saved readings; reject stale date fallbacks."""
     if force_context:
@@ -219,7 +238,15 @@ def _pin_homily_readings(
 
     natural_date_match = None
     if not force_context:
-        natural_date_match = user_requested_natural_date(user_text, context["date"] if context else None)
+        has_date_intent = bool(explicit_reading_date_targets(user_text, today=today)) or (
+            user_requested_natural_date(user_text) is True
+        )
+        if has_date_intent:
+            natural_date_match = (
+                requested_reading_date_matches_user(user_text, context["date"], today=today)
+                if context
+                else False
+            )
     if not context:
         return not requested_dates and natural_date_match is None
     if natural_date_match is False:
@@ -349,48 +376,120 @@ async def tools_node(state: ChatState) -> dict:
     homily_context = parse_liturgical_context(state.get("homily_context"))
     overrides = dict(state.get("preference_overrides") or {})
     prior_dates = set(state.get("requested_dates") or ())
-    requested_dates, user_text = _turn_requested_dates(
-        state["messages"], last_message.tool_calls, prior_dates
+    today = datetime.now().date().isoformat()
+    requested_dates, user_text, successful_turn_dates = _turn_requested_dates(
+        state["messages"], last_message.tool_calls, prior_dates, today=today
     )
     failed_readings = set(state.get("failed_readings") or ())
+    pinned_date = pinned_reading_date(user_text, prior_dates, today=today)
+    user_date_targets = explicit_reading_date_targets(user_text, today=today)
+    current_call_dates = _reading_call_dates(last_message.tool_calls)
+    natural_date_intent = user_requested_natural_date(user_text) is True
     original_selection = context
     for tool_call in last_message.tool_calls:
         tool_name = tool_call["name"]
         tool_args = dict(tool_call.get("args", {}))
         result = None
+        reading_preflight_error = False
 
         if tool_name == "get_liturgical_readings":
-            pinned_date = pinned_reading_date(
-                user_text,
-                prior_dates,
-                today=datetime.now().date().isoformat(),
-            )
             if pinned_date:
                 tool_args["date"] = pinned_date
-            elif len(requested_dates) == 1:
-                target = next(iter(requested_dates))
-                today = datetime.now().date().isoformat()
-                failed_target = _reading_request_identity({**tool_args, "date": target})
-                # Preserve a failed selection only on an ambiguous default,
-                # never overwrite a distinct concrete date from a later call.
-                if tool_args.get("date") is None or (
-                    target != today
-                    and _resolved_date(tool_args.get("date")) == today
-                    and failed_target in failed_readings
-                ):
-                    tool_args["date"] = target
-            result = _saved_readings_result(tool_args, original_selection, requested_dates)
+            else:
+                raw_date = tool_args.get("date")
+                resolved_date = _resolved_date(raw_date)
+                missing_date = raw_date is None
+                current_day_default = resolved_date == today
+                default_date = missing_date or current_day_default
+                explicit_today_target = today in user_date_targets
+                distinct_successful_target = any(day != today for day in successful_turn_dates)
+                multiple_call_targets = len(current_call_dates) > 1
+                matches_user_date = resolved_date is not None and requested_reading_date_matches_user(
+                    user_text, resolved_date, today=today
+                )
+                natural_date_unresolved = natural_date_intent and pinned_date is None and (
+                    missing_date
+                    or (
+                        resolved_date is not None
+                        and not matches_user_date
+                    )
+                )
+                unrequested_explicit_date = (
+                    len(user_date_targets) > 1
+                    and not default_date
+                    and resolved_date is not None
+                    and not matches_user_date
+                )
+                ambiguous_user_date = len(user_date_targets) > 1 and not explicit_today_target
+
+                if natural_date_unresolved or unrequested_explicit_date:
+                    result = _requested_readings_unavailable(
+                        "The resolved date does not match the requested liturgical date."
+                    )
+                    reading_preflight_error = True
+                elif default_date:
+                    request_identity = _reading_request_identity(tool_args)
+                    occasion = request_identity[0] if request_identity else None
+                    failed_targets = {
+                        failed_date
+                        for failed_occasion, failed_date in failed_readings
+                        if failed_occasion == occasion
+                    }
+                    should_retry_failure = (
+                        default_date
+                        and not explicit_today_target
+                        and not multiple_call_targets
+                    )
+                    if should_retry_failure and len(failed_targets) == 1:
+                        tool_args["date"] = next(iter(failed_targets))
+                        if current_day_default and today not in user_date_targets:
+                            requested_dates.discard(today)
+                    elif should_retry_failure and len(failed_targets) > 1:
+                        result = _requested_readings_unavailable(
+                            "Recover one failed requested date before continuing."
+                        )
+                        reading_preflight_error = True
+                    elif missing_date and len(user_date_targets) > 1:
+                        result = _requested_readings_unavailable(
+                            "Recover the readings for one requested date before continuing."
+                        )
+                        reading_preflight_error = True
+                    elif ambiguous_user_date:
+                        result = _requested_readings_unavailable(
+                            "Recover the readings for one requested date before continuing."
+                        )
+                        reading_preflight_error = True
+                    elif missing_date and len(requested_dates) == 1:
+                        tool_args["date"] = next(iter(requested_dates))
+                    elif missing_date and len(requested_dates) > 1:
+                        result = _requested_readings_unavailable(
+                            "Recover the readings for one requested date before continuing."
+                        )
+                        reading_preflight_error = True
+                    elif current_day_default and not explicit_today_target:
+                        if distinct_successful_target or multiple_call_targets:
+                            pass
+                        elif len(requested_dates) == 1:
+                            tool_args["date"] = next(iter(requested_dates))
+                        elif len(requested_dates) > 1:
+                            result = _requested_readings_unavailable(
+                                "Recover the readings for one requested date before continuing."
+                            )
+                            reading_preflight_error = True
+
+            if result is None:
+                result = _saved_readings_result(tool_args, original_selection, requested_dates)
 
         if tool_name == "generate_homily":
             generation_blocked = _generation_has_failed_readings(
                 tool_args, requested_dates, failed_readings, context
-            ) or not _pin_homily_readings(tool_args, context, requested_dates, user_text=user_text)
+            ) or not _pin_homily_readings(
+                tool_args, context, requested_dates, user_text=user_text, today=today
+            )
             if generation_blocked:
-                result = {
-                    "status": "error",
-                    "error": "requested_readings_unavailable",
-                    "message": "Recover the readings for the requested date before generating the homily.",
-                }
+                result = _requested_readings_unavailable(
+                    "Recover the readings for the requested date before generating the homily."
+                )
 
         if tool_name == "refine_homily":
             refinement_context = homily_context or context
@@ -399,11 +498,9 @@ async def tools_node(state: ChatState) -> dict:
         if tool_name in {"generate_homily", "refine_homily"} and result is None:
             source_context = (homily_context or context) if tool_name == "refine_homily" else context
             if not _ground_mass_readings(tool_args, source_context, allow_default=tool_name == "generate_homily"):
-                result = {
-                    "status": "error",
-                    "error": "requested_readings_unavailable",
-                    "message": "Recover the readings for a valid liturgical identity before composing.",
-                }
+                result = _requested_readings_unavailable(
+                    "Recover the readings for a valid liturgical identity before composing."
+                )
 
         if tool_name in {"generate_homily", "refine_homily"}:
             supplied = json_object(tool_args.get("preferences") or {}) or {}
@@ -459,7 +556,7 @@ async def tools_node(state: ChatState) -> dict:
             candidate = context_from_readings_result(result)
             if result.get("source") == "conversation_context" and candidate:
                 identity = (candidate["occasion"], candidate["date"])
-            if identity:
+            if identity and not reading_preflight_error:
                 if retrieval_succeeded:
                     failed_readings.discard(identity)
                 else:

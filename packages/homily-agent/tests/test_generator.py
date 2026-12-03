@@ -115,6 +115,36 @@ async def test_provider_failure_does_not_retry_or_expose_details():
     assert len(llm.requests) == 1
 
 
+@pytest.mark.parametrize(
+    "response_metadata",
+    [
+        {"finish_reason": "length"},
+        {"finish_reason": "max_tokens"},
+        {"finish_reason": "MAX_TOKENS"},
+        {"normalized_finish_reason": "length"},
+        {"stop_reason": "max_tokens"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_provider_finish_reason_length_is_reported_without_correction_retry(response_metadata):
+    from homily_agent.errors import HomilyOutputLimitError
+
+    class TruncatedModel(Model):
+        async def ainvoke(self, messages):
+            self.requests.append(messages)
+            return AIMessage(
+                content='{"introduction":',
+                response_metadata=response_metadata,
+            )
+
+    llm = TruncatedModel()
+    with pytest.raises(HomilyOutputLimitError):
+        await HomilyGenerator(llm=llm).generate(
+            readings(), "mass", UserPreferences(target_word_count=200)
+        )
+    assert len(llm.requests) == 1
+
+
 @pytest.mark.asyncio
 async def test_source_context_is_bounded():
     class LargeCorpus:
