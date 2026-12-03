@@ -154,7 +154,7 @@ class TestPreferences:
             "Preferenze richieste dall'utente per questa conversazione: "
             "target_audience=youth, tone=poetic, length=long. "
             "Usali salvo modifiche esplicite nella richiesta corrente. In refine_homily passa le modifiche "
-            "esplicite di destinatari o tono in preference_changes; una semplice riscrittura li conserva."
+            "esplicite delle preferenze in preference_changes; una semplice riscrittura le conserva."
         )
 
     def test_empty_preferences_produce_no_block(self):
