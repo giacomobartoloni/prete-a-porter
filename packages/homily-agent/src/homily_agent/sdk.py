@@ -135,7 +135,10 @@ class HomilyExecutor(AgentExecutor):
         except ValidationError as exc:
             safe_errors = []
             for error in exc.errors(include_url=False, include_context=False, include_input=False):
-                detail = {"loc": error["loc"], "type": error["type"]}
+                location = error["loc"]
+                if error["type"] == "extra_forbidden" and location:
+                    location = (*location[:-1], "<unknown>")
+                detail = {"loc": location, "type": error["type"]}
                 reason_code = _VALIDATION_REASON_CODES.get(error.get("msg", ""))
                 if reason_code:
                     detail["reason"] = reason_code

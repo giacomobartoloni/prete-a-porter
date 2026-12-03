@@ -77,6 +77,27 @@ async def test_invalid_request_logs_safe_field_diagnostics(credentials, caplog):
 
 
 @pytest.mark.asyncio
+async def test_invalid_request_redacts_unknown_field_names(credentials, caplog):
+    handler = AsyncMock()
+    app = create_homily_app(handler, agent_url=URL)
+    unknown_field = "private-user-supplied-field-name"
+
+    with caplog.at_level(logging.WARNING, logger="homily_agent.sdk"):
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH
+            ) as http:
+                result = await call(http, **{unknown_field: "ignored-value"})
+
+    assert result == {"status": "error", "error": "invalid_request"}
+    assert "<unknown>" in caplog.text
+    assert "extra_forbidden" in caplog.text
+    assert unknown_field not in caplog.text
+    assert "ignored-value" not in caplog.text
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_invalid_request_logs_safe_domain_reason(credentials, caplog):
     handler = AsyncMock()
     app = create_homily_app(handler, agent_url=URL)
