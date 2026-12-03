@@ -1197,6 +1197,69 @@ async def test_example_date_does_not_override_selected_readings(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("discourse_date", ["13 dicembre 2025", "2025-12-13"])
+async def test_later_discourse_date_does_not_replace_requested_readings(monkeypatch, discourse_date):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch, "2026-12-03")
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    readings_calls = []
+    generation_calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            readings_calls.append(args)
+            data = _full_reading_context(args["date"], "Vangelo richiesto")["liturgical_data"]
+            return {"status": "success", "date": args["date"], "occasion": "mass", "data": data}
+
+    class Generation:
+        async def ainvoke(self, args):
+            generation_calls.append(args)
+            data = json.loads(args["liturgical_data"])
+            return {
+                "status": "success",
+                "data": {"homily": {"liturgical_date": data["date"], "occasion": "mass"}},
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    user = HumanMessage(
+        content=(
+            "Prepara l'omelia per le letture del 6 dicembre 2026. "
+            f"Confronta il discorso del vescovo con quello del {discourse_date}."
+        )
+    )
+    reading_request = AIMessage(content="", tool_calls=[{
+        "id": "read", "name": "get_liturgical_readings", "args": {"date": "2025-12-13"},
+    }])
+    first_round = await graph.tools_node({"messages": [user, reading_request], "liturgical_context": selected})
+    generation_request = AIMessage(content="", tool_calls=[{
+        "id": "generate",
+        "name": "generate_homily",
+        "args": {
+            "occasion": "mass",
+            "liturgical_data": json.dumps({"date": "2025-12-13", "occasion": "mass"}),
+        },
+    }])
+
+    generated = await graph.tools_node({
+        "messages": [user, reading_request, *first_round["messages"], generation_request],
+        "liturgical_context": first_round["liturgical_context"],
+        "requested_dates": first_round["requested_dates"],
+    })
+
+    assert readings_calls == []
+    assert first_round["liturgical_context"]["date"] == "2026-12-06"
+    assert len(generation_calls) == 1
+    assert json.loads(generation_calls[0]["liturgical_data"])["date"] == "2026-12-06"
+    assert generated["homily_context"]["date"] == "2026-12-06"
+
+
+@pytest.mark.asyncio
 async def test_generation_requires_retrieved_readings_for_explicit_new_date(monkeypatch):
     import json
 

@@ -312,11 +312,15 @@ def user_requested_natural_date(user_text: str, iso_date: str | None = None) -> 
     matches = list(date_pattern.finditer(user_text))
     if matches and re.search(r"\b(?:confronta|confrontare|confronto|compare)\b", user_text, re.IGNORECASE):
         comparison_continuations = re.compile(
-            rf"\b(?:con|e)\s+quell[oaie]\s+(?:di|del|per)\s+"
+            rf"\s+(?:con|e)\s+quell[oaie]\s+(?:di|del|per)\s+"
             rf"(?P<day>\d{{1,2}})\s+(?P<month>{months})(?:\s+(?P<year>\d{{4}}))?\b",
             re.IGNORECASE,
         )
-        matches.extend(comparison_continuations.finditer(user_text))
+        matches.extend(
+            continuation
+            for match in matches
+            if (continuation := comparison_continuations.match(user_text, match.end())) is not None
+        )
     if not matches:
         return None
     if iso_date is None:
@@ -354,7 +358,27 @@ def _reading_date_request_text(user_text: str) -> str:
         """,
         re.IGNORECASE | re.VERBOSE,
     )
-    return citation_date.sub(lambda match: match.group("prefix"), user_text)
+    user_text = citation_date.sub(lambda match: match.group("prefix"), user_text)
+    discourse_comparison_date = re.compile(
+        rf"""
+        (?P<prefix>
+            \b(?:confronta|confrontare|confronto|compare)\s+
+            (?:(?:il|lo|la|the)\s*)?
+            (?:discorso|omelia|brano|testo|passo|sermone|speech|homily|text|passage)\b
+            [^.!?;]*?
+            \b(?:con|with)\s+
+            (?:quell[oaie]|that(?:\s+one)?|the\s+one)\s+
+            (?:del|della|di|of|from)\s+
+        )
+        (?P<date>
+            \b\d{{4}}-\d{{2}}-\d{{2}}\b
+            |
+            \b\d{{1,2}}\s+(?:{months})(?:\s+\d{{4}})?\b
+        )
+        """,
+        re.IGNORECASE | re.VERBOSE,
+    )
+    return discourse_comparison_date.sub(lambda match: match.group("prefix"), user_text)
 
 
 def is_today_readings_request(user_text: str) -> bool:
