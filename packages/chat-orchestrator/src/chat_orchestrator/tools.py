@@ -47,22 +47,26 @@ def _apply_spoken_duration(preferences: dict, *, source_text: str | None = None)
     if not isinstance(instructions, str):
         return updated
 
-    explicit_words = _explicit_homily_word_count(instructions)
-    if explicit_words is not None:
-        if 50 <= explicit_words <= 3000:
-            updated["target_word_count"] = explicit_words
+    constraints = _explicit_word_constraints(instructions)
+    if constraints:
+        maximum = constraints.get("max_word_count")
+        count = constraints.get("target_word_count", maximum)
+        if count is not None and 50 <= count <= 3000:
+            updated["target_word_count"] = count
+        if maximum is not None:
+            # Keep even an out-of-range explicit cap so domain validation rejects
+            # it instead of silently generating more words than requested.
+            updated["max_word_count"] = maximum
+        elif source_text is not None:
+            updated.pop("max_word_count", None)
         return updated
 
     minutes = _explicit_homily_duration(instructions)
-    if minutes is not None:
-        target = round(minutes * 120)
-        if 50 <= target <= 3000:
-            updated["target_word_count"] = target
+    if minutes is not None and 50 / 120 <= minutes <= 3000 / 120:
+        updated["target_word_count"] = round(minutes * 120)
+        if source_text is not None:
+            updated.pop("max_word_count", None)
     return updated
-
-
-def _has_explicit_homily_length(text: str) -> bool:
-    return _explicit_homily_word_count(text) is not None or _explicit_homily_duration(text) is not None
 
 
 _COUNT = r"(\d{1,3}(?:[.,]\d{3})|\d{1,4})"
@@ -73,8 +77,9 @@ def _word_count_value(value: str) -> int:
     return int(re.sub(r"[.,]", "", value))
 
 
-def _explicit_homily_word_count(text: str) -> int | None:
-    """Find a total homily word count without reading counts for subparts."""
+def _explicit_word_constraints(text: str) -> dict[str, int]:
+    """Extract global targets and hard maxima, excluding subpart constraints."""
+    constraints: dict[str, int] = {}
     clauses = re.split(r"(?<!\d)[,;.!?]|[,;.!?](?!\d)", text)
     for clause in clauses:
         clause = clause.strip()
@@ -85,10 +90,14 @@ def _explicit_homily_word_count(text: str) -> int | None:
             rf"\b(?:{_COUNT})\s*{_WORD_UNIT}\s+(?:totali|in totale|total)\b",
             rf"\b(?:omelia|homily)\b\s+(?:per\s+(?:i\s+|the\s+)?(?:bambini|children|kids|ragazzi|youth|adulti|adults)\s+)?(?:di|da|in|of)?\s*{_COUNT}\s*{_WORD_UNIT}",
         )
-        for pattern in patterns:
+        for index, pattern in enumerate(patterns):
             match = re.search(pattern, clause, re.IGNORECASE)
             if match:
-                return _word_count_value(match.group(1))
+                count = _word_count_value(match.group(1))
+                if index == 0:
+                    constraints["max_word_count"] = min(count, constraints.get("max_word_count", count))
+                else:
+                    constraints.setdefault("target_word_count", count)
 
     # A bare count is global when it follows a homily duration as its own clause.
     for previous, clause in zip(clauses, clauses[1:]):
@@ -96,8 +105,8 @@ def _explicit_homily_word_count(text: str) -> int | None:
             continue
         match = re.fullmatch(rf"\s*{_COUNT}\s*{_WORD_UNIT}\s*", clause, re.IGNORECASE)
         if match:
-            return _word_count_value(match.group(1))
-    return None
+            constraints.setdefault("target_word_count", _word_count_value(match.group(1)))
+    return constraints
 
 
 _HOMILY_DURATION_RE = re.compile(
@@ -379,9 +388,15 @@ async def _with_full_reading_texts(mapped: dict, occasion: str) -> dict:
         return mapped
 
     try:
-        fresh = _map_liturgical_data(
-            await request_liturgical_data(occasion, mapped["date"])
-        )
+        result = await request_liturgical_data(occasion, mapped["date"])
+        if result.get("error") or result.get("status") == "error":
+            return mapped
+        fresh = _map_liturgical_data(result)
+        if occasion == "mass" and not any(key in mapped for key, _ in _READING_KEYS):
+            # Date-only recovery must use the exact complete successful retrieval.
+            if result.get("status") != "success" or fresh.get("date") != mapped["date"]:
+                return mapped
+            return fresh if _required_readings_complete(fresh, occasion) else mapped
     except Exception as e:
         logger.warning(f"Could not re-fetch readings to fill missing texts: {e}")
         return mapped
@@ -748,6 +763,14 @@ async def get_liturgical_lectionary(occasion: str) -> Dict[str, Any]:
 
 # ========== HOMILY AGENT TOOLS ==========
 
+def _with_retrieval_evidence(result: dict, readings: dict, recovered_all: bool) -> dict:
+    """Attach local recovery evidence only; never trust an upstream field of that name."""
+    result = {key: value for key, value in result.items() if key != "_retrieved_readings"}
+    if recovered_all and result.get("status") == "success":
+        result["_retrieved_readings"] = readings
+    return result
+
+
 async def request_homily_generation(
     liturgical_data: Dict[str, Any],
     occasion: str,
@@ -789,6 +812,7 @@ async def request_homily_generation(
     if isinstance(mapped.get("metadata"), dict):
         mapped["metadata"] = dict(mapped["metadata"])
         mapped["metadata"]["occasion"] = occasion
+    recovered_all = occasion == "mass" and not any(key in mapped for key, _ in _READING_KEYS)
     mapped = await _with_full_reading_texts(mapped, occasion)
     if not _required_readings_complete(mapped, occasion):
         missing_readings = [
@@ -803,7 +827,7 @@ async def request_homily_generation(
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
 
     mapped.pop("_sunday_or_weekday", None)
-    return await request_homily(
+    result = await request_homily(
         os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
         {"operation": "generate",
             "liturgical_data": mapped,
@@ -812,6 +836,7 @@ async def request_homily_generation(
         },
         timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
     )
+    return _with_retrieval_evidence(result, mapped, recovered_all)
 
 
 
@@ -856,13 +881,14 @@ async def request_homily_refinement(
     if isinstance(mapped.get("metadata"), dict):
         mapped["metadata"] = dict(mapped["metadata"])
         mapped["metadata"]["occasion"] = occasion
+    recovered_all = occasion == "mass" and not any(key in mapped for key, _ in _READING_KEYS)
     mapped = await _with_full_reading_texts(mapped, occasion)
     if not _required_readings_complete(mapped, occasion):
         logger.error("Incomplete liturgical data for homily refinement")
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
 
     mapped.pop("_sunday_or_weekday", None)
-    return await request_homily(
+    result = await request_homily(
         os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
         {"operation": "refine",
             "liturgical_data": mapped,
@@ -872,6 +898,7 @@ async def request_homily_refinement(
         },
         timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
     )
+    return _with_retrieval_evidence(result, mapped, recovered_all)
 
 
 
@@ -890,7 +917,8 @@ async def generate_homily(
             - target_audience: "adults", "youth", "children", "mixed"
             - tone: "formal", "conversational", "poetic", "consolatory", "celebratory"
             - length: "short", "medium", "long"
-            - target_word_count: integer 50..3000, exact approximate word target (overrides length)
+            - target_word_count: integer 50..3000, approximate word target (overrides length)
+            - max_word_count: integer 50..3000, hard maximum for the four section bodies
             - instructions: full user request including celebration, examples and revision constraints
             - themes: list of additional themes
             - metaphors: list of metaphors to use
@@ -931,11 +959,11 @@ async def refine_homily(
     Args:
         liturgical_data: JSON string with liturgical readings data
         occasion: Type of liturgical occasion
-        preferences: Optional JSON string; include target_word_count and the full revision request in instructions
-        preference_changes: Optional JSON object with ONLY target_audience and/or tone
-            explicitly changed by the CURRENT user request. Omit for shortening,
-            example replacement or other revisions that keep those preferences.
-            Inherited preferences belong in preferences, not preference_changes.
+        preferences: Optional JSON string; include the full revision request in instructions
+        preference_changes: Optional JSON object containing only stable preferences explicitly
+            changed by the CURRENT user request: target_audience, tone, length,
+            target_word_count or max_word_count. Omit unchanged preferences; a new
+            length constraint replaces the previous numeric constraints.
         existing_draft: The existing homily text to refine
         
     Returns:
@@ -954,17 +982,16 @@ async def refine_homily(
         )
 
         if preference_changes:
-            from .context import STABLE_OPTIONS, json_object
+            from .context import STABLE_OPTIONS, WORD_COUNT_FIELDS, json_object, merge_preferences, stable_preferences
 
             changes = json_object(preference_changes)
             if changes is None:
                 raise ValueError("Preference changes must be a JSON object")
-            for key, value in changes.items():
-                if key not in STABLE_OPTIONS:
-                    continue
-                if not isinstance(value, str) or value not in STABLE_OPTIONS[key]:
-                    raise ValueError(f"Invalid explicit preference change: {key}")
-                prefs[key] = value
+            known = {key: value for key, value in changes.items() if key in STABLE_OPTIONS or key in WORD_COUNT_FIELDS}
+            validated = stable_preferences(known)
+            if set(validated) != set(known):
+                raise ValueError("Invalid explicit preference change")
+            prefs = merge_preferences(prefs, validated)
 
         result = await request_homily_refinement(lit_data, occasion, prefs, existing_draft)
         return result

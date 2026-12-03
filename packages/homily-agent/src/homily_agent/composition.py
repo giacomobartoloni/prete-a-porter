@@ -49,7 +49,7 @@ ID dei passaggi sources che hai effettivamente usato, senza aggiungere altre fon
 Restituisci SOLO un oggetto JSON con introduction, reading_reflection,
 practical_application, conclusion: ciascuno contiene title e content, stringhe non vuote.
 Aggiungi used_source_ids, un array di stringhe. I quattro content insieme devono avere
-circa target_word_count parole (tolleranza 15%), senza contare i titoli. Distribuisci
+circa target_word_count parole entro word_count_range, senza contare i titoli. Distribuisci
 lo spazio dando più sviluppo a riflessione e applicazione. Nessun campo aggiuntivo."""
 
 
@@ -67,8 +67,8 @@ La somma delle parole nei quattro content deve rispettare target_word_count; i t
 class WordCountError(ValueError):
     """A structurally valid authored draft needs a focused length correction."""
 
-    def __init__(self, count: int, target: int) -> None:
-        super().__init__(f"Actual word count {count}; requested {target} (tolerance 15%)")
+    def __init__(self, count: int, minimum: int, maximum: int) -> None:
+        super().__init__(f"Actual word count {count}; accepted range {minimum}..{maximum}")
 
 
 def _text(content: Any) -> str:
@@ -181,13 +181,15 @@ def _fit_complete_sentences(draft: Draft, maximum: int, minimum: int) -> Draft:
 async def compose(llm: Any, request: dict) -> tuple[GeneratedHomily, list[str]]:
     """Invoke at most twice; fit valid oversized prose by complete sentences only."""
     payload = dict(request)
-    payload["word_count_range"] = {
-        "minimum": (request["target_word_count"] * 85 + 99) // 100,
-        "maximum": request["target_word_count"] * 115 // 100,
-    }
+    target = request["target_word_count"]
+    cap = request["preferences"].get("max_word_count")
+    maximum = target * 115 // 100
+    if cap is not None:
+        maximum = min(maximum, cap)
+    minimum = (target * 85 + 99) // 100
+    payload["word_count_range"] = {"minimum": minimum, "maximum": maximum}
     system_prompt = SYSTEM_PROMPT
     for attempt in range(2):
-        target = request["target_word_count"]
         budgets = {
             "introduction": round(target * 0.15),
             "reading_reflection": round(target * 0.35),
@@ -196,7 +198,7 @@ async def compose(llm: Any, request: dict) -> tuple[GeneratedHomily, list[str]]:
         budgets["conclusion"] = target - sum(budgets.values())
         length_instruction = (
             f"\nVINCOLO PRIORITARIO: tutta l'omelia deve avere {target} parole complessive, "
-            f"massimo {target * 115 // 100} parole nelle quattro sezioni sommate, non per sezione. "
+            f"massimo {maximum} parole nelle quattro sezioni sommate, non per sezione. "
             f"Budget indicativi per sezione: {json.dumps(budgets)}. "
             "Il numero esplicito prevale su length e sulla lunghezza della bozza. "
             "Se la bozza è più lunga, RIASSUMILA e riscrivila: non mantenerne tutti i paragrafi."
@@ -212,7 +214,7 @@ async def compose(llm: Any, request: dict) -> tuple[GeneratedHomily, list[str]]:
                         {
                             "correction": payload["correction"],
                             "target_word_count": target,
-                            "maximum_total_words": target * 115 // 100,
+                            "maximum_total_words": maximum,
                             "section_word_budgets": budgets,
                         },
                         ensure_ascii=False,
@@ -239,14 +241,14 @@ async def compose(llm: Any, request: dict) -> tuple[GeneratedHomily, list[str]]:
                 )
             count = _count(draft)
             if not payload["word_count_range"]["minimum"] <= count <= payload["word_count_range"]["maximum"]:
-                raise WordCountError(count, target)
+                raise WordCountError(count, minimum, maximum)
         except (ValueError, TypeError, AttributeError) as error:
             reason = str(error) if isinstance(error, WordCountError) else type(error).__name__
             logger.warning("Homily output rejected on attempt %s: %s", attempt + 1, reason)
             if attempt == 1:
                 raise ValueError("The model did not produce a valid homily after one correction.") from None
             correction = (
-                f"{reason}. Riscrivi con {target} parole complessive, tolleranza 15%, "
+                f"{reason}. Riscrivi con {target} parole complessive, tra {minimum} e {maximum}, "
                 "quattro sezioni complete e non vuote, solo JSON."
             )
             if isinstance(error, WordCountError):

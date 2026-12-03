@@ -45,14 +45,16 @@ WORKFLOW — follow this order and stop at the end:
 2. When the user asks for a homily, call generate_homily ONCE, passing the
    liturgical data exactly as you received it from get_liturgical_readings.
    Do not retype, summarise, or restructure it.
-   Always preserve the user's explicit word count in preferences.target_word_count
-   (integer 50..3000), and their complete request in preferences.instructions,
+   Preserve the user's explicit approximate word count in preferences.target_word_count
+   (integer 50..3000); use preferences.max_word_count for an explicit hard maximum.
+   Preserve their complete request in preferences.instructions,
    including the celebration name, audience, theme and concrete example.
    For refinement pass the entire previous homily as existing_draft and the full
    revision request in preferences.instructions; preserve other still-applicable preferences.
-   For refine_homily, use preference_changes ONLY when the CURRENT user message
-   explicitly changes target_audience or tone. Shortening or replacing an example
-   preserves both; never reset them to defaults. Other edits remain in preferences.instructions.
+   For refine_homily, use preference_changes ONLY for stable preferences explicitly
+   changed in the CURRENT message: target_audience, tone, length, target_word_count or
+   max_word_count. Replacing an example preserves them all; shortening preserves
+   audience and tone. Never reset inherited preferences to defaults.
 3. Present the homily text the tool returned, as it returned it. Do not rewrite
    it, do not replace it with your own composition, and do not call another tool
    afterwards. Your turn ends there.

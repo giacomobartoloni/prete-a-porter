@@ -207,7 +207,7 @@ def test_context_keeps_valid_stable_preferences_only():
             },
         }
     )
-    assert context["preferences"] == {"target_audience": "youth", "tone": "formal"}
+    assert context["preferences"] == {"target_audience": "youth", "tone": "formal", "target_word_count": 500}
 
 
 @pytest.mark.asyncio
@@ -343,7 +343,7 @@ def _full_reading_context(day: str, gospel: str) -> dict:
         "second_reading": {"reference": "2 Pt 3", "text": "seconda lettura", "type": "Second"},
         "gospel": {"reference": "Mc 1", "text": gospel, "type": "Gospel"},
     }
-    return {"date": day, "occasion": "mass", "liturgical_data": data}
+    return {"date": day, "occasion": "mass", "liturgical_data": data, "readings_source": "liturgy"}
 
 
 def _freeze_today(monkeypatch, value: str = "2026-12-03") -> None:
@@ -600,7 +600,7 @@ async def test_comparison_across_tool_rounds_fetches_each_requested_date(monkeyp
     await graph.tools_node(
         {
             "messages": [user, first_call, first_result, second_call],
-            "liturgical_context": first["liturgical_context"],
+            **{key: value for key, value in first.items() if key != "messages"},
         }
     )
 
@@ -1248,7 +1248,6 @@ async def test_later_today_reading_is_preserved_in_a_comparison(monkeypatch):
         ],
         "liturgical_context": first,
         "requested_dates": {"2026-12-13"},
-        "reading_lookups_started": True,
     }
 
     result = await graph.tools_node(state)
@@ -1443,7 +1442,6 @@ async def test_failed_requested_date_cannot_be_replaced_by_model_fallback(monkey
         ],
         "requested_dates": {"2026-12-13"},
         "failed_readings": {("mass", "2026-12-13")},
-        "reading_lookups_started": True,
     }
 
     result = await graph.tools_node(state)
@@ -1485,7 +1483,6 @@ async def test_today_reading_retry_stays_on_today(monkeypatch):
         ],
         "requested_dates": {today},
         "failed_readings": {("mass", today)},
-        "reading_lookups_started": True,
     }
 
     result = await graph.tools_node(state)
@@ -1529,7 +1526,6 @@ def test_cited_source_date_does_not_hide_requested_homily_date(user_text):
         user_text,
         [{"name": "get_liturgical_readings", "args": {"date": "2026-12-13"}}],
         prior_dates={"2026-12-06"},
-        prior_reading_lookups=True,
         today="2026-12-03",
     )
 
@@ -1541,11 +1537,11 @@ def test_cited_source_date_does_not_hide_requested_homily_date(user_text):
     [
         (
             "Prepara un'omelia su queste letture e cita un discorso di Papa Francesco del 2016-11-20",
-            "2026-12-06",
+            None,
         ),
         (
             "Prepara un'omelia su queste letture e cita un’omelia del 2016-11-20",
-            "2026-12-06",
+            None,
         ),
         (
             "Cita il discorso del 2026-11-06, menziona il testo del 2026-11-07 "
@@ -1561,17 +1557,16 @@ def test_citation_dates_do_not_override_the_selected_or_requested_readings(user_
 
     prior_dates = {"2026-12-06"}
     today = "2026-12-03"
-    assert pinned_reading_date(user_text, prior_dates, True, today=today) == expected
+    assert pinned_reading_date(user_text, prior_dates, today=today) == expected
 
     result = requested_reading_dates(
         user_text,
         [{"name": "get_liturgical_readings", "args": {"date": "2026-12-13"}}],
         prior_dates=prior_dates,
-        prior_reading_lookups=True,
         today=today,
     )
 
-    assert result == {expected}
+    assert result == ({expected} if expected else {"2026-12-06", "2026-12-13"})
 
 
 @pytest.mark.parametrize(
@@ -1594,7 +1589,6 @@ def test_date_for_requested_gospel_overrides_an_earlier_selection(user_text, exp
         user_text,
         [{"name": "get_liturgical_readings", "args": {"date": "2026-12-06"}}],
         prior_dates={"2026-12-06"},
-        prior_reading_lookups=True,
         today="2026-12-03",
     )
 
@@ -1632,7 +1626,6 @@ async def test_implicit_today_after_a_cached_reading_keeps_the_selected_date(mon
             ),
         ],
         "liturgical_context": selected,
-        "reading_lookups_started": True,
     }
 
     result = await graph.tools_node(state)
@@ -1680,7 +1673,6 @@ async def test_natural_date_correction_can_replace_an_earlier_wrong_lookup(monke
         "liturgical_context": selected,
         "requested_dates": {"2026-12-06"},
         "failed_readings": {("mass", "2026-12-06")},
-        "reading_lookups_started": True,
     }
 
     result = await graph.tools_node(state)
@@ -1722,7 +1714,6 @@ async def test_thematic_comparison_does_not_unpin_an_explicit_reading_date(monke
         ],
         "requested_dates": {"2026-12-13"},
         "failed_readings": {("mass", "2026-12-13")},
-        "reading_lookups_started": True,
     }
 
     result = await graph.tools_node(state)
@@ -1885,7 +1876,6 @@ async def test_tomorrow_request_can_correct_a_date_inferred_from_an_earlier_look
         ],
         "requested_dates": {"2026-12-05"},
         "failed_readings": {("mass", "2026-12-05")},
-        "reading_lookups_started": True,
     }
 
     result = await graph.tools_node(state)
@@ -2057,7 +2047,6 @@ async def test_later_relative_reading_date_is_preserved_in_a_comparison(monkeypa
         ],
         "liturgical_context": selected,
         "requested_dates": {"2026-12-06"},
-        "reading_lookups_started": True,
     }
 
     await graph.tools_node(state)
@@ -2320,3 +2309,144 @@ async def test_new_reading_selection_does_not_change_context_for_refining_existi
     assert json.loads(observed[0]["liturgical_data"]) == draft["liturgical_data"]
     assert result["liturgical_context"]["date"] == "2026-12-13"
     assert result["homily_context"]["date"] == "2026-12-06"
+
+
+@pytest.mark.asyncio
+async def test_mass_generation_recovers_real_readings_instead_of_model_text(monkeypatch):
+    import json
+    from langchain_core.messages import AIMessage, HumanMessage
+    from chat_orchestrator import graph, remote_agents
+
+    day = "2026-12-06"
+    fabricated = _full_reading_context(day, "MODEL INVENTED TEXT")["liturgical_data"]
+    verified = _full_reading_context(day, "RETRIEVED TEXT")["liturgical_data"]
+    retrievals = []
+    requests = []
+
+    async def retrieve(occasion, date):
+        retrievals.append((occasion, date))
+        return {"status": "success", "data": verified}
+
+    async def compose(url, payload, *, timeout):
+        requests.append(payload)
+        return {
+            "status": "success",
+            "data": {"homily": {"liturgical_date": day, "occasion": "mass"}},
+            "_retrieved_readings": fabricated,
+        }
+
+    monkeypatch.setattr(tools, "request_liturgical_data", retrieve)
+    monkeypatch.setattr(remote_agents, "request_homily", compose)
+    result = await graph.tools_node({
+        "messages": [
+            HumanMessage(content="Prepara un'omelia"),
+            AIMessage(content="", tool_calls=[{
+                "id": "generate", "name": "generate_homily",
+                "args": {"occasion": "mass", "liturgical_data": json.dumps(fabricated)},
+            }]),
+        ],
+    })
+    assert retrievals == [("mass", day)]
+    assert requests[0]["liturgical_data"]["gospel"]["text"] == "RETRIEVED TEXT"
+    assert result["homily_context"]["readings_source"] == "liturgy"
+    assert result["homily_context"]["liturgical_data"]["gospel"]["text"] == "RETRIEVED TEXT"
+    assert "_retrieved_readings" not in result["messages"][0].content
+
+
+@pytest.mark.asyncio
+async def test_mass_generation_without_verified_context_fails_if_recovery_fails(monkeypatch):
+    import json
+    from langchain_core.messages import AIMessage, HumanMessage
+    from chat_orchestrator import graph, remote_agents
+
+    fabricated = _full_reading_context("2026-12-06", "MODEL INVENTED TEXT")["liturgical_data"]
+
+    async def retrieve(occasion, date):
+        return {"status": "error", "error": "upstream unavailable"}
+
+    async def compose(*args, **kwargs):
+        pytest.fail("Unverified readings must not reach Homily Agent")
+
+    monkeypatch.setattr(tools, "request_liturgical_data", retrieve)
+    monkeypatch.setattr(remote_agents, "request_homily", compose)
+    result = await graph.tools_node({
+        "messages": [
+            HumanMessage(content="Prepara un'omelia"),
+            AIMessage(content="", tool_calls=[{
+                "id": "generate", "name": "generate_homily",
+                "args": {"occasion": "mass", "liturgical_data": json.dumps(fabricated)},
+            }]),
+        ],
+    })
+    assert result["liturgical_context"] is None
+    assert result["homily_context"] is None
+    assert "incompleti" in result["messages"][0].content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "user_text,changes,expected",
+    [
+        ("Cambia l'esempio", None, {"target_word_count": 240, "max_word_count": 240}),
+        ("Omelia di 5 minuti", None, {"target_word_count": 600}),
+        ("Rendila breve", {"length": "short"}, {"length": "short"}),
+    ],
+)
+async def test_refinement_preserves_length_until_explicit_change(monkeypatch, user_text, changes, expected):
+    import json
+    from langchain_core.messages import AIMessage, HumanMessage
+    from chat_orchestrator import graph
+
+    day = "2026-12-06"
+    draft = _full_reading_context(day, "RETRIEVED TEXT")
+    draft["preferences"] = {"tone": "formal", "target_word_count": 240, "max_word_count": 240}
+    observed = []
+
+    async def refine(data, occasion, preferences, existing_draft):
+        observed.append(preferences)
+        return {"status": "success", "data": {"homily": {"liturgical_date": day, "occasion": "mass"}}}
+
+    monkeypatch.setattr(tools, "request_homily_refinement", refine)
+    args = {"occasion": "mass", "liturgical_data": "{}", "existing_draft": "Draft"}
+    if changes:
+        args["preference_changes"] = json.dumps(changes)
+    result = await graph.tools_node({
+        "messages": [
+            HumanMessage(content=user_text),
+            AIMessage(content="", tool_calls=[{"id": "refine", "name": "refine_homily", "args": args}]),
+        ],
+        "homily_context": draft,
+    })
+    assert observed == [{"tone": "formal", **expected}]
+    assert result["homily_context"]["preferences"] == observed[0]
+
+
+@pytest.mark.asyncio
+async def test_second_concrete_lookup_can_be_today_without_explicit_today_word(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch, "2026-12-06")
+    selected = _full_reading_context("2026-11-29", "FIRST")
+    second = _full_reading_context("2026-12-06", "SECOND")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "success", "data": second["liturgical_data"]}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    result = await graph.tools_node({
+        "messages": [
+            HumanMessage(content="Confronta prima e seconda domenica di Avvento"),
+            AIMessage(content="", tool_calls=[{
+                "id": "second", "name": "get_liturgical_readings",
+                "args": {"occasion": "mass", "date": "2026-12-06"},
+            }]),
+        ],
+        "liturgical_context": selected,
+        "requested_dates": {"2026-11-29"},
+    })
+    assert calls == [{"occasion": "mass", "date": "2026-12-06"}]
+    assert "SECOND" in result["messages"][0].content

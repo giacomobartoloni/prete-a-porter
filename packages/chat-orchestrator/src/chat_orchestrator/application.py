@@ -42,7 +42,7 @@ class ChatPreferences(BaseModel):
 PREFERENCE_BLOCK_TEMPLATE = (
     "Preferenze richieste dall'utente per questa conversazione: {pairs}. "
     "Usali salvo modifiche esplicite nella richiesta corrente. In refine_homily passa le modifiche "
-    "esplicite di destinatari o tono in preference_changes; una semplice riscrittura li conserva."
+    "esplicite delle preferenze in preference_changes; una semplice riscrittura le conserva."
 )
 
 

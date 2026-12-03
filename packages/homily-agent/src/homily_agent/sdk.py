@@ -78,9 +78,10 @@ class HomilyRequest(BaseModel):
                for r in (readings.second_reading, readings.psalm)):
             raise ValueError("Incomplete optional reading")
         # A protobuf Value represents every JSON number as a double.
-        value = self.preferences.get("target_word_count")
-        if type(value) is float and value.is_integer():
-            self.preferences["target_word_count"] = int(value)
+        for key in ("target_word_count", "max_word_count"):
+            value = self.preferences.get(key)
+            if type(value) is float and value.is_integer():
+                self.preferences[key] = int(value)
         if set(self.preferences) - set(UserPreferences.model_fields):
             raise ValueError("Unknown preferences")
         UserPreferences.model_validate(self.preferences)

@@ -36,8 +36,10 @@ def parse_liturgical_context(value: object) -> dict[str, Any] | None:
         if date.fromisoformat(day).isoformat() == day:
             context: dict[str, Any] = {"date": day, "occasion": occasion}
             readings = _validated_readings(value.get("liturgical_data"), day, occasion)
-            if readings:
+            if readings and (occasion != "mass" or value.get("readings_source") == "liturgy"):
                 context["liturgical_data"] = readings
+                if occasion == "mass":
+                    context["readings_source"] = "liturgy"
             preferences = stable_preferences(value.get("preferences"))
             if preferences:
                 context["preferences"] = preferences
@@ -70,17 +72,18 @@ def _validated_readings(value: object, day: str, occasion: str) -> dict[str, Any
             if canonical != occasion:
                 return None
 
-    if occasion == "mass":
-        for key in ("first_reading", "psalm", "gospel"):
-            reading = json_object(readings.get(key))
-            if reading is None or not all(isinstance(reading.get(field), str) and reading[field].strip() for field in ("reference", "text")):
-                return None
-        if date.fromisoformat(day).weekday() == 6:
-            second = json_object(readings.get("second_reading"))
-            if second is None or not all(
-                isinstance(second.get(field), str) and second[field].strip() for field in ("reference", "text")
-            ):
-                return None
+    required = ["first_reading", "psalm", "gospel"]
+    if occasion == "mass" and (
+        date.fromisoformat(day).weekday() == 6 or metadata.get("sunday_or_weekday") == "Sunday"
+    ):
+        required.append("second_reading")
+    for key in required:
+        reading = json_object(readings.get(key))
+        if reading is None or not all(
+            isinstance(reading.get(field), str) and reading[field].strip()
+            for field in ("reference", "text")
+        ):
+            return None
 
     normalized = dict(data)
     normalized["date"] = day
@@ -96,12 +99,14 @@ def _validated_readings(value: object, day: str, occasion: str) -> dict[str, Any
 STABLE_OPTIONS = {
     "target_audience": {"adults", "youth", "children", "mixed"},
     "tone": {"formal", "conversational", "poetic", "consolatory", "celebratory"},
+    "length": {"short", "medium", "long"},
 }
+WORD_COUNT_FIELDS = ("target_word_count", "max_word_count")
 
 
-def json_object(value: object) -> dict | None:
+def json_object(value: object, *, max_length: int = 50000) -> dict | None:
     """Decode bounded tool strings; malformed/non-object values stay invalid."""
-    if isinstance(value, str) and len(value) <= 50000:
+    if isinstance(value, str) and len(value) <= max_length:
         try:
             value = json.loads(value)
         except ValueError:
@@ -135,7 +140,13 @@ def context_from_readings_result(result: object, *, preferences: object = None) 
         return None
     occasion = {"sunday": "mass", "weekday": "mass", "daily": "mass"}.get(raw_occasion.lower(), raw_occasion.lower())
     context = parse_liturgical_context(
-        {"date": day, "occasion": occasion, "liturgical_data": data, "preferences": preferences}
+        {
+            "date": day,
+            "occasion": occasion,
+            "liturgical_data": data,
+            "readings_source": "liturgy",
+            "preferences": preferences,
+        }
     )
     return context if context and context.get("liturgical_data") else None
 
@@ -153,7 +164,6 @@ def requested_reading_dates(
     user_text: str,
     tool_calls: list[dict],
     prior_dates: set[str] | None = None,
-    prior_reading_lookups: bool = False,
     *,
     today: str | None = None,
 ) -> set[str]:
@@ -169,7 +179,7 @@ def requested_reading_dates(
         dates.add((date.fromisoformat(today) + timedelta(days=1)).isoformat())
 
     reading_calls = [call for call in tool_calls if call.get("name") == "get_liturgical_readings"]
-    pinned_date = pinned_reading_date(user_text, prior_dates, prior_reading_lookups, today=today)
+    pinned_date = pinned_reading_date(user_text, prior_dates, today=today)
     if pinned_date:
         return {pinned_date}
     if reading_calls:
@@ -188,11 +198,10 @@ def requested_reading_dates(
 def pinned_reading_date(
     user_text: str,
     prior_dates: set[str] | None = None,
-    prior_reading_lookups: bool = False,
     *,
     today: str | None = None,
 ) -> str | None:
-    """Keep a single requested reading date stable across tool retries."""
+    """Pin only an explicit user date, never an earlier inferred lookup."""
     prior_dates = prior_dates or set()
     today = today or date.today().isoformat()
     user_text = _reading_date_request_text(user_text)
@@ -210,8 +219,6 @@ def pinned_reading_date(
             prior_date for prior_date in prior_dates if user_requested_natural_date(user_text, prior_date)
         }
         return next(iter(matching_prior_dates)) if len(matching_prior_dates) == 1 else None
-    if prior_reading_lookups and len(prior_dates) == 1:
-        return next(iter(prior_dates))
     return None
 
 
@@ -353,16 +360,80 @@ def _requested_date_identity(value: object) -> str | None:
     return normalized.casefold() if normalized == raw else normalized
 
 
-def stable_preferences(value: object) -> dict[str, str]:
+def stable_preferences(value: object) -> dict[str, str | int]:
     value = json_object(value) or {}
-    return {
+    stable: dict[str, str | int] = {
         key: item
         for key, options in STABLE_OPTIONS.items()
         if isinstance(item := value.get(key), str) and item in options
     }
+    for key in WORD_COUNT_FIELDS:
+        item = value.get(key)
+        if type(item) is float and item.is_integer():
+            item = int(item)
+        if type(item) is int and 50 <= item <= 3000:
+            stable[key] = item
+    return stable
 
 
-def effective_preferences(inputs: object) -> dict[str, str]:
+def merge_preferences(base: dict, changes: dict) -> dict:
+    """Replace the old numeric length group when a new length is selected."""
+    merged = dict(base)
+    if "length" in changes or any(key in changes for key in WORD_COUNT_FIELDS):
+        for key in WORD_COUNT_FIELDS:
+            merged.pop(key, None)
+    merged.update(changes)
+    return merged
+
+
+def effective_preferences(inputs: object) -> dict[str, str | int]:
     """Stable profile actually requested, including explicit per-turn changes."""
     inputs = json_object(inputs) or {}
-    return {**stable_preferences(inputs.get("preferences")), **stable_preferences(inputs.get("preference_changes"))}
+    return merge_preferences(
+        stable_preferences(inputs.get("preferences")), stable_preferences(inputs.get("preference_changes"))
+    )
+
+
+def context_from_homily_result(
+    result: object, inputs: object = None, *, source_context: object = None
+) -> dict[str, Any] | None:
+    """Keep the draft identity and preferences; trust only actual Mass retrievals."""
+    value = json_object(result, max_length=100000)
+    for _ in range(3):
+        if value is None or value.get("error") or value.get("status") == "error":
+            return None
+        if "output" not in value:
+            break
+        value = json_object(value["output"], max_length=100000)
+    if value is None or value.get("status") != "success":
+        return None
+    data = value.get("data")
+    homily = data.get("homily") if isinstance(data, dict) else None
+    if not isinstance(homily, dict):
+        return None
+    candidate = parse_liturgical_context({
+        "date": homily.get("liturgical_date"),
+        "occasion": homily.get("occasion"),
+        "preferences": effective_preferences(inputs),
+    })
+    if candidate is None:
+        return None
+
+    # Only the local tool attaches this field after date-only recovery.
+    recovered = value.get("_retrieved_readings")
+    if recovered is not None and candidate["occasion"] == "mass":
+        candidate["liturgical_data"] = recovered
+        candidate["readings_source"] = "liturgy"
+    elif candidate["occasion"] != "mass":
+        # Preserve ritual selections, without claiming upstream verification.
+        args = json_object(inputs) or {}
+        candidate["liturgical_data"] = json_object(args.get("liturgical_data"))
+    else:
+        source = parse_liturgical_context(source_context)
+        if (
+            source and source.get("readings_source") == "liturgy"
+            and all(source[key] == candidate[key] for key in ("date", "occasion"))
+        ):
+            candidate["liturgical_data"] = source["liturgical_data"]
+            candidate["readings_source"] = "liturgy"
+    return parse_liturgical_context(candidate)

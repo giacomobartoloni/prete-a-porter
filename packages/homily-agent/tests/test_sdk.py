@@ -228,12 +228,14 @@ async def test_integral_word_count_and_full_draft_reach_real_model(credentials):
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH) as http:
             result = await call(http, operation="refine", existing_draft="complete fixture draft",
-                                preferences={"target_word_count": 200, "tone": "conversational"})
+                                preferences={"target_word_count": 200, "max_word_count": 200, "tone": "conversational"})
             assert result["status"] == "success"
             assert result["data"]["homily"]["liturgical_date"] == READINGS["date"]
             assert observed[0]["existing_draft"] == "complete fixture draft"
             assert observed[0]["target_word_count"] == 200
             assert type(observed[0]["target_word_count"]) is int
+            assert type(observed[0]["preferences"]["max_word_count"]) is int
+            assert observed[0]["word_count_range"]["maximum"] == 200
             assert len(observed) == 1
 
 

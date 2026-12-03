@@ -102,12 +102,15 @@ class HomilyGenerator:
         query = " ".join(
             [occasion, liturgical_data.gospel.text[:1200], *(preferences.themes or []), *(preferences.parables or [])]
         )
+        target = preferences.target_word_count or preferences.max_word_count or DEFAULT_WORD_COUNTS[preferences.length]
+        if preferences.max_word_count is not None:
+            target = min(target, preferences.max_word_count)
         request = {
             "operation": "refine" if existing_draft is not None else "generate",
             "readings": liturgical_data.model_dump(),
             "occasion": occasion,
             "preferences": preferences.model_dump(),
-            "target_word_count": preferences.target_word_count or DEFAULT_WORD_COUNTS[preferences.length],
+            "target_word_count": target,
             "existing_draft": existing_draft,
             "sources": await run_blocking(self._sources, query),
         }

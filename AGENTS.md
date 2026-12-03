@@ -419,7 +419,8 @@ Context Assembly (for LLM prompt)
 | `target_audience` | `adults`, `youth`, `children`, `mixed` | `adults` |
 | `tone` | `formal`, `conversational`, `poetic`, `consolatory`, `celebratory` | `formal` |
 | `length` | `short` (650 words), `medium` (1100), `long` (1600) | `medium` |
-| `target_word_count` | Explicit integer 50–3000; overrides length | `None` |
+| `target_word_count` | Approximate integer target 50–3000; overrides length | `None` |
+| `max_word_count` | Explicit hard maximum 50–3000 for the four section bodies; caps the target and tolerance | `None` |
 | `instructions` | Full user request/revision constraints, at most 4000 characters | `None` |
 | `themes` | Array of theme strings | `None` |
 | `metaphors` | Array of metaphor strings | `None` |

@@ -23,4 +23,3 @@ class ChatState(MessagesState):
     preference_overrides: dict[str, str]
     requested_dates: set[str]
     failed_readings: set[tuple[str, str]]
-    reading_lookups_started: bool

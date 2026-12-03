@@ -102,7 +102,7 @@ async def test_refinement_subpart_word_count_does_not_replace_existing_homily_ta
                         "id": "refine",
                         "name": "refine_homily",
                         "args": {
-                            "liturgical_data": "{}",
+                            "liturgical_data": '{"date":"2026-12-06","occasion":"mass"}',
                             "occasion": "mass",
                             "existing_draft": "Bozza precedente",
                             "preferences": json.dumps(
@@ -118,3 +118,18 @@ async def test_refinement_subpart_word_count_does_not_replace_existing_homily_ta
     await graph.tools_node(state)
 
     assert observed[0]["target_word_count"] == 1100
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Omelia di 15 minuti, massimo 1.400 parole", {"target_word_count": 1400, "max_word_count": 1400}),
+        ("Omelia di 900 parole", {"target_word_count": 900}),
+        ("Omelia di 900 parole, massimo 1.000 parole", {"target_word_count": 900, "max_word_count": 1000}),
+        ("Omelia di 15 minuti, massimo 10 parole", {"max_word_count": 10}),
+        ("Omelia di 2 minuti", {"target_word_count": 240}),
+        ("Omelia di 15 minuti, preghiera di massimo 100 parole", {"target_word_count": 1800}),
+    ],
+)
+def test_maximum_is_distinct_from_approximate_target(text, expected):
+    assert tools._apply_spoken_duration({}, source_text=text) == expected

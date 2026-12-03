@@ -370,3 +370,33 @@ async def test_length_correction_edits_rejected_prose_without_repeating_original
     assert "UNA MOLTITUDINE DI OGNI NAZIONE" not in corrective
     assert "lite tra fratelli" in corrective
     assert "pace" in corrective
+
+
+@pytest.mark.asyncio
+async def test_explicit_maximum_rejects_output_within_approximate_tolerance():
+    model = Model(response(220), response(200))
+    prefs = UserPreferences(target_word_count=200, max_word_count=200)
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", prefs)
+    assert len(model.requests) == 2
+    assert sum(len(getattr(homily, key).content.split()) for key in (
+        "introduction", "reading_reflection", "practical_application", "conclusion"
+    )) == 200
+    assert json.loads(model.requests[0][-1].content)["word_count_range"] == {"minimum": 170, "maximum": 200}
+    assert json.loads(model.requests[1][-1].content)["maximum_total_words"] == 200
+
+
+@pytest.mark.asyncio
+async def test_hard_maximum_never_accepts_persistent_excess():
+    model = Model(response(220))
+    with pytest.raises(ValueError, match="valid homily"):
+        await HomilyGenerator(llm=model).generate(
+            readings(), "mass", UserPreferences(target_word_count=220, max_word_count=200)
+        )
+    assert len(model.requests) == 2
+    assert json.loads(model.requests[0][-1].content)["target_word_count"] == 200
+
+
+@pytest.mark.parametrize("count", [49, 3001, True, 100.5])
+def test_invalid_hard_maximum_is_rejected(count):
+    with pytest.raises(ValidationError):
+        UserPreferences(max_word_count=count)

@@ -388,6 +388,19 @@
                 ],
                 "default": null
               },
+              "max_word_count": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 3000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
               "instructions": {
                 "anyOf": [
                   {
@@ -1018,6 +1031,19 @@
                 "default": null
               },
               "target_word_count": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 3000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "max_word_count": {
                 "anyOf": [
                   {
                     "type": "integer",
@@ -1666,6 +1692,19 @@
                 "default": null
               },
               "target_word_count": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 3000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "max_word_count": {
                 "anyOf": [
                   {
                     "type": "integer",

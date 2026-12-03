@@ -299,6 +299,12 @@ def test_thread_resume_keeps_current_selection_separate_from_last_draft():
         "steps": [
             {
                 "type": "tool",
+                "name": "Recupero le letture liturgiche",
+                "createdAt": "2026-12-03T09:59:00Z",
+                "output": draft_result,
+            },
+            {
+                "type": "tool",
                 "name": "Preparo l'omelia",
                 "createdAt": "2026-12-03T10:00:00Z",
                 "input": json.dumps(
@@ -491,3 +497,46 @@ def test_incomplete_or_mismatched_readings_do_not_become_context():
     result = _readings_result("2026-12-06", "Vangelo valido")
     result["data"]["metadata"]["date"] = "2026-12-03"
     assert history.context_from_readings_result(result) is None
+
+
+def test_legacy_homily_arguments_do_not_become_verified_mass_readings():
+    import json
+
+    fabricated = _readings_result("2026-12-06", "MODEL INVENTED TEXT")["data"]
+    thread = {"steps": [{
+        "type": "tool",
+        "name": "Preparo l'omelia",
+        "input": json.dumps({"liturgical_data": json.dumps(fabricated)}),
+        "output": {"status": "success", "data": {"homily": {
+            "liturgical_date": "2026-12-06", "occasion": "mass",
+        }}},
+    }]}
+    contexts = history.contexts_from_thread(thread)
+    for context in contexts.values():
+        assert context["date"] == "2026-12-06"
+        assert "liturgical_data" not in context
+        assert "readings_source" not in context
+
+
+def test_legacy_metadata_without_provenance_retains_identity_only():
+    data = _readings_result("2026-12-06", "UNVERIFIED TEXT")["data"]
+    context = {"date": "2026-12-06", "occasion": "mass", "liturgical_data": data}
+    restored = history.contexts_from_thread({
+        "steps": [{"type": "assistant_message", "metadata": {
+            "liturgical_context": context, "homily_context": context,
+        }}],
+    })
+    assert restored["homily"] == {"date": "2026-12-06", "occasion": "mass"}
+    assert "verificate" not in history.build_messages([], "Rivedi", context=restored["liturgical"])[0].content
+
+
+def test_resume_preserves_explicit_draft_length_and_cap():
+    selected = history.context_from_readings_result(_readings_result("2026-12-06", "RETRIEVED TEXT"))
+    draft = {**selected, "preferences": {"target_word_count": 240, "max_word_count": 240}}
+    thread = {"steps": [{
+        "type": "assistant_message",
+        "metadata": {"liturgical_context": selected, "homily_context": draft},
+    }]}
+    result = history.contexts_from_thread(thread)
+    assert result["homily"]["preferences"] == {"target_word_count": 240, "max_word_count": 240}
+    assert result["homily"]["readings_source"] == "liturgy"

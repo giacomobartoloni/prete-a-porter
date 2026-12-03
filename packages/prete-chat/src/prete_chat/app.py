@@ -213,7 +213,11 @@ async def _answer_turn(user_text: str, user_message: cl.Message | None = None) -
     async def remember_result(name: str, result: object, inputs: object) -> None:
         if name not in {"generate_homily", "refine_homily"}:
             return
-        candidate = history.context_from_homily_result(result, inputs)
+        selected = cl.user_session.get("liturgical_context")
+        draft = cl.user_session.get("homily_context")
+        candidate = history.context_from_homily_result(
+            result, inputs, source_context=(draft or selected) if name == "refine_homily" else selected
+        )
         if candidate is not None:
             cl.user_session.set("homily_context", candidate)
             # A newer explicit textual change supersedes an older UI override.
