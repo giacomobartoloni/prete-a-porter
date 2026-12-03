@@ -125,6 +125,10 @@ async def test_refinement_subpart_word_count_does_not_replace_existing_homily_ta
     [
         ("Omelia di 15 minuti, massimo 1.400 parole", {"target_word_count": 1400, "max_word_count": 1400}),
         ("Omelia di 900 parole", {"target_word_count": 900}),
+        ("Riscrivi questa omelia mantenendo il palloncino e la parabola, ma senza superare 900 parole.",
+         {"target_word_count": 900, "max_word_count": 900}),
+        ("Non superare 900 parole", {"target_word_count": 900, "max_word_count": 900}),
+        ("Omelia di 15 minuti, preghiera senza superare 100 parole", {"target_word_count": 1800}),
         ("Omelia di 900 parole, massimo 1.000 parole", {"target_word_count": 900, "max_word_count": 1000}),
         ("Omelia di 15 minuti, massimo 10 parole", {"max_word_count": 10}),
         ("Omelia di 2 minuti", {"target_word_count": 240}),

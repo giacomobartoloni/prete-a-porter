@@ -2390,6 +2390,8 @@ async def test_mass_generation_without_verified_context_fails_if_recovery_fails(
         ("Cambia l'esempio", None, {"target_word_count": 240, "max_word_count": 240}),
         ("Omelia di 5 minuti", None, {"target_word_count": 600}),
         ("Rendila breve", {"length": "short"}, {"length": "short"}),
+        ("Riscrivi questa omelia mantenendo il palloncino e la parabola, ma senza superare 900 parole.",
+         None, {"target_word_count": 900, "max_word_count": 900}),
     ],
 )
 async def test_refinement_preserves_length_until_explicit_change(monkeypatch, user_text, changes, expected):

@@ -86,7 +86,7 @@ def _explicit_word_constraints(text: str) -> dict[str, int]:
         if re.search(r"\b(?:preghiera|prayer|introduzione|introduction|conclusione|conclusion|sezione|section|paragrafo|paragraph)\b", clause, re.IGNORECASE):
             continue
         patterns = (
-            rf"\b(?:massimo|al massimo|max(?:imum)?|non oltre|no more than)\s+(?:di\s*)?{_COUNT}\s*{_WORD_UNIT}",
+            rf"\b(?:massimo|al massimo|max(?:imum)?|non oltre|no more than|senza superare|non superare)\s+(?:di\s*)?{_COUNT}\s*{_WORD_UNIT}",
             rf"\b(?:{_COUNT})\s*{_WORD_UNIT}\s+(?:totali|in totale|total)\b",
             rf"\b(?:omelia|homily)\b\s+(?:per\s+(?:i\s+|the\s+)?(?:bambini|children|kids|ragazzi|youth|adulti|adults)\s+)?(?:di|da|in|of)?\s*{_COUNT}\s*{_WORD_UNIT}",
         )
