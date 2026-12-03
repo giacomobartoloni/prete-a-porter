@@ -538,6 +538,33 @@
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "length_warning": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "target_word_count": {
+                            "maximum": 3000,
+                            "minimum": 50,
+                            "type": "integer"
+                          },
+                          "actual_word_count": {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "target_word_count",
+                          "actual_word_count"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
                   }
                 },
                 "required": [
@@ -601,6 +628,10 @@
         {
           "status": "error",
           "error": "output_token_limit"
+        },
+        {
+          "status": "error",
+          "error": "invalid_model_output"
         }
       ],
       "examples": {
@@ -1198,6 +1229,33 @@
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "length_warning": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "target_word_count": {
+                            "maximum": 3000,
+                            "minimum": 50,
+                            "type": "integer"
+                          },
+                          "actual_word_count": {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "target_word_count",
+                          "actual_word_count"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
                   }
                 },
                 "required": [
@@ -1261,6 +1319,10 @@
         {
           "status": "error",
           "error": "output_token_limit"
+        },
+        {
+          "status": "error",
+          "error": "invalid_model_output"
         }
       ],
       "examples": {
@@ -1859,6 +1921,33 @@
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "length_warning": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "target_word_count": {
+                            "maximum": 3000,
+                            "minimum": 50,
+                            "type": "integer"
+                          },
+                          "actual_word_count": {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "target_word_count",
+                          "actual_word_count"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
                   }
                 },
                 "required": [
@@ -1922,6 +2011,10 @@
         {
           "status": "error",
           "error": "output_token_limit"
+        },
+        {
+          "status": "error",
+          "error": "invalid_model_output"
         }
       ],
       "examples": {

@@ -309,9 +309,14 @@ async def test_second_oversized_draft_can_remove_only_complete_optional_sentence
 
 
 @pytest.mark.asyncio
-async def test_oversize_without_safe_sentence_boundaries_still_fails():
-    with pytest.raises(ValueError, match="valid homily"):
-        await HomilyGenerator(llm=Model(response(280))).generate(readings(), "mass", UserPreferences(target_word_count=200))
+async def test_oversize_without_safe_sentence_boundaries_is_accepted_for_soft_target():
+    model = Model(response(280))
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", UserPreferences(target_word_count=200))
+    assert len(model.requests) == 2
+    from homily_agent.composition import length_warning
+    assert length_warning(homily, UserPreferences(target_word_count=200)) == {
+        "target_word_count": 200, "actual_word_count": 280,
+    }
 
 
 @pytest.mark.parametrize(
@@ -400,3 +405,36 @@ async def test_hard_maximum_never_accepts_persistent_excess():
 def test_invalid_hard_maximum_is_rejected(count):
     with pytest.raises(ValidationError):
         UserPreferences(max_word_count=count)
+
+
+@pytest.mark.asyncio
+async def test_valid_short_draft_survives_invalid_correction():
+    from homily_agent.composition import length_warning
+
+    prefs = UserPreferences(target_word_count=1800)
+    model = Model(response(1408), "not json")
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", prefs)
+    assert len(model.requests) == 2
+    assert length_warning(homily, prefs) == {"target_word_count": 1800, "actual_word_count": 1408}
+
+
+@pytest.mark.asyncio
+async def test_best_valid_draft_respects_cap_even_if_correction_exceeds_it():
+    from homily_agent.composition import length_warning
+
+    prefs = UserPreferences(target_word_count=200, max_word_count=200)
+    model = Model(response(140), response(220))
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", prefs)
+    assert len(model.requests) == 2
+    assert length_warning(homily, prefs) == {"target_word_count": 200, "actual_word_count": 140}
+
+
+@pytest.mark.asyncio
+async def test_closer_draft_is_retained_when_both_miss_soft_target():
+    from homily_agent.composition import length_warning
+
+    prefs = UserPreferences(target_word_count=200)
+    model = Model(response(160), response(120))
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", prefs)
+    assert len(model.requests) == 2
+    assert length_warning(homily, prefs)["actual_word_count"] == 160

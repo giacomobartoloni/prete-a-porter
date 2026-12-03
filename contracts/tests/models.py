@@ -167,9 +167,15 @@ class GeneratedHomilyContract(ConsumerModel):
     liturgical_date: ISODate
 
 
+class LengthWarningContract(ConsumerModel):
+    target_word_count: Annotated[int, Field(ge=50, le=3000)]
+    actual_word_count: Annotated[int, Field(gt=0)]
+
+
 class HomilyDataContract(ConsumerModel):
     homily: GeneratedHomilyContract
     sources: list[StrictStr]
+    length_warning: LengthWarningContract | None = None
 
 
 class HomilySuccessContract(ConsumerModel):

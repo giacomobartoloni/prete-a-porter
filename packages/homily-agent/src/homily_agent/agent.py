@@ -13,7 +13,7 @@ from .state import (
     GeneratedHomily,
 )
 from .generator import HomilyGenerator
-from .errors import HomilyOutputLimitError
+from .errors import HomilyOutputLimitError, InvalidHomilyOutputError
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +89,7 @@ class HomilyAgent:
                 "theological_sources": sources
             }
             
-        except HomilyOutputLimitError:
+        except (HomilyOutputLimitError, InvalidHomilyOutputError):
             raise
         except Exception as e:
             logger.error(f"Error generating homily: {e}")
@@ -129,7 +129,7 @@ class HomilyAgent:
             else:
                 return {"error": "Cannot refine without liturgical data"}
                 
-        except HomilyOutputLimitError:
+        except (HomilyOutputLimitError, InvalidHomilyOutputError):
             raise
         except Exception as e:
             logger.error(f"Error refining homily: {e}")

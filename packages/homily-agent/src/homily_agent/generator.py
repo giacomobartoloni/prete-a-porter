@@ -8,7 +8,7 @@ from typing import Any
 from prete_agent_support.llm import create_llm
 
 from homily_agent.blocking import run_blocking
-from homily_agent.composition import DEFAULT_WORD_COUNTS, compose
+from homily_agent.composition import compose, effective_word_target
 from homily_agent.rag import RetrievalService
 from homily_agent.state import GeneratedHomily, LiturgicalReading, UserPreferences
 
@@ -102,15 +102,12 @@ class HomilyGenerator:
         query = " ".join(
             [occasion, liturgical_data.gospel.text[:1200], *(preferences.themes or []), *(preferences.parables or [])]
         )
-        target = preferences.target_word_count or preferences.max_word_count or DEFAULT_WORD_COUNTS[preferences.length]
-        if preferences.max_word_count is not None:
-            target = min(target, preferences.max_word_count)
         request = {
             "operation": "refine" if existing_draft is not None else "generate",
             "readings": liturgical_data.model_dump(),
             "occasion": occasion,
             "preferences": preferences.model_dump(),
-            "target_word_count": target,
+            "target_word_count": effective_word_target(preferences),
             "existing_draft": existing_draft,
             "sources": await run_blocking(self._sources, query),
         }

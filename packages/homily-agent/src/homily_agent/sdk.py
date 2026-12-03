@@ -18,7 +18,7 @@ from prete_agent_support.sdk_messages import (
     InvalidAgentResult, read_object, require_json_message, structured_message,
 )
 from prete_agent_support.sdk_server import create_sdk_app
-from homily_agent.errors import HomilyOutputLimitError
+from homily_agent.errors import HomilyOutputLimitError, InvalidHomilyOutputError
 from homily_agent.state import LiturgicalReading, UserPreferences
 
 logger = logging.getLogger(__name__)
@@ -153,6 +153,9 @@ class HomilyExecutor(AgentExecutor):
             except HomilyOutputLimitError as exc:
                 logger.warning("Homily provider stopped at its output token limit")
                 result = {"status": "error", "error": "output_token_limit", "message": str(exc)}
+            except InvalidHomilyOutputError:
+                logger.warning("Homily model output did not satisfy hard constraints")
+                result = {"status": "error", "error": "invalid_model_output"}
             except Exception as exc:
                 logger.error("Unexpected homily failure (%s)", type(exc).__name__)
                 raise InternalError("Internal error") from None

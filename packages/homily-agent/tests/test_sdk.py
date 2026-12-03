@@ -236,6 +236,7 @@ async def test_integral_word_count_and_full_draft_reach_real_model(credentials):
             assert type(observed[0]["target_word_count"]) is int
             assert type(observed[0]["preferences"]["max_word_count"]) is int
             assert observed[0]["word_count_range"]["maximum"] == 200
+            assert "length_warning" not in result["data"]
             assert len(observed) == 1
 
 
@@ -331,3 +332,54 @@ async def test_tcp_client_disconnect_is_bounded_by_server_deadline(credentials):
         finally:
             server.should_exit = True
             await asyncio.wait_for(serving, 5)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["generate", "refine", "adjust_tone"])
+async def test_real_graph_accepts_complete_short_output_with_length_warning(credentials, caplog, operation):
+    private_key = "private-model-field"
+    private_value = "private-model-content"
+    names = ("introduction", "reading_reflection", "practical_application", "conclusion")
+    draft = {
+        key: {"title": key, "content": " ".join(["fixture"] * (352 if i < 2 else 351))}
+        for i, key in enumerate(names)
+    }
+    model = AsyncMock()
+    model.ainvoke.side_effect = [
+        AIMessage(content=json.dumps({**draft, private_key: private_value})),
+        AIMessage(content=json.dumps(draft)),
+    ]
+    app = create_homily_app(handler_with(model), agent_url=URL)
+    params = {"operation": operation, "preferences": {"target_word_count": 1800}}
+    if operation != "generate":
+        params["existing_draft"] = "previous draft"
+    with caplog.at_level(logging.WARNING):
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH) as http:
+                result = await call(http, **params)
+    assert result["status"] == "success"
+    assert result["data"]["length_warning"] == {"target_word_count": 1800, "actual_word_count": 1406}
+    assert sum(len(result["data"]["homily"][key]["content"].split()) for key in names) == 1406
+    assert model.ainvoke.await_count == 2
+    assert "extra_forbidden" in caplog.text
+    assert private_key not in caplog.text
+    assert private_value not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["generate", "refine", "adjust_tone"])
+@pytest.mark.parametrize("malformed", [True, False])
+async def test_real_graph_returns_domain_error_for_persistent_invalid_output(credentials, operation, malformed):
+    section = {"title": "fixture", "content": " ".join(["fixture"] * 55)}
+    draft = {key: section for key in ("introduction", "reading_reflection", "practical_application", "conclusion")}
+    model = AsyncMock()
+    model.ainvoke.return_value = AIMessage(content="not json" if malformed else json.dumps(draft))
+    app = create_homily_app(handler_with(model), agent_url=URL)
+    params = {"operation": operation, "preferences": {"target_word_count": 200, "max_word_count": 200}}
+    if operation != "generate":
+        params["existing_draft"] = "previous draft"
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH) as http:
+            result = await call(http, **params)
+    assert result == {"status": "error", "error": "invalid_model_output"}
+    assert model.ainvoke.await_count == 2

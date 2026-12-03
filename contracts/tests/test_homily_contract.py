@@ -176,6 +176,8 @@ class TestHomilyContractDefinition:
         data = method["returns"]["oneOf"][0]["properties"]["data"]["properties"]
         assert set(data["homily"]["properties"]) == {"introduction", "reading_reflection", "practical_application", "conclusion", "occasion", "liturgical_date"}
         assert data["sources"]["items"]["type"] == "string"
+        assert set(data) == {"homily", "sources", "length_warning"}
+        assert "length_warning" not in method["returns"]["oneOf"][0]["properties"]["data"]["required"]
 
     @pytest.mark.parametrize("name", ["generate", "refine", "adjust_tone"])
     def test_schemas_and_examples_match_independent_consumers(self, name):
@@ -187,6 +189,7 @@ class TestHomilyContractDefinition:
             {"status": "error", "error": "deadline_exceeded"},
             {"status": "error", "error": "agent_busy"},
             {"status": "error", "error": "output_token_limit"},
+            {"status": "error", "error": "invalid_model_output"},
         ]
         request_model = GenerateRequestContract if name == "generate" else RefineRequestContract
         assert method["params"] == inline_schema(request_model)

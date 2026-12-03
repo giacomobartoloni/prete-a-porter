@@ -153,10 +153,16 @@ class HomilyAgentHandler:
                 "; ".join(validation.get("issues") or ["Homily failed structural validation"])
             )
 
-        return {
+        from .composition import length_warning
+
+        result = {
             "homily": homily_state.generated_homily.model_dump(),
             "sources": homily_state.theological_sources or [],
         }
+        warning = length_warning(homily_state.generated_homily, user_prefs)
+        if warning is not None:
+            result["length_warning"] = warning
+        return result
 
     async def _generate_homily(self, params: Dict[str, Any]) -> Dict[str, Any]:
         try:

@@ -10,8 +10,9 @@ and bounded retrieved passages. Refinement sends the complete existing draft and
 new instructions to the model for a substantive rewrite.
 
 `preferences.target_word_count` (50–3000) overrides the legacy length choice.
-Without it, short/medium/long target 650/1100/1600 words. Section content must
-fall within ±15% of the target; headings do not count. `preferences.instructions`
+Without it, short/medium/long target 650/1100/1600 words. The ±15% range is
+a preferred correction target, not a hard acceptance constraint. An explicit
+`max_word_count` is a hard cap on the four section bodies; headings do not count. `preferences.instructions`
 (up to 4000 characters) carries the full request, celebration and example.
 Invalid JSON, blank sections or wrong length receive one corrective attempt.
 For a valid draft with the wrong length, the second call is a focused editor:
@@ -23,12 +24,17 @@ be shortened by removing the minimum necessary complete sentences from the
 introduction and reading reflection. This edit is limited to drafts no more than 40% above the upper word limit.
 The practical example, conclusion, first
 sentences, quoted passages and ambiguous abbreviation boundaries are protected.
-No words are invented and no sentence is cut midstream. If this conservative
-edit cannot reach the range, the request fails. Short or malformed output is
-never repaired this way. Sentence removal is an editorial fallback and does not
+No words are invented and no sentence is cut midstream. Short or malformed output
+is never repaired this way. Sentence removal is an editorial fallback and does not
 guarantee semantic coherence; inspect real output when qualifying a model.
-Persistent invalid output or provider failure returns an error; no template is
-substituted. A valid structure/count is not a theological or factual evaluation.
+If both attempts miss the preferred range, return the closest complete draft that
+respects the explicit cap (including an eligible first draft). An out-of-range
+success includes optional `data.length_warning` with actual and effective target
+word counts; the supervisor discloses the deviation without rewriting the prose.
+No eligible draft yields the structured domain error `invalid_model_output`.
+Provider truncation retains `output_token_limit`; provider exceptions are not
+retried. No template is substituted. A valid structure/count is not a theological
+or factual evaluation.
 
 Retrieved context is limited to 12000 serialized JSON characters (including source labels), at most 2500 per
 passage. Only model-selected source IDs that correspond to supplied passages are

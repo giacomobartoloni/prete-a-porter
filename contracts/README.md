@@ -25,6 +25,11 @@ Sunday Mass; supplied optional readings must be nonblank. Refine and adjust
 require a nonblank complete draft. Unsupported preferences are rejected and
 integral protobuf numbers are restored to integer word counts. The JSON schema
 describes the request shape; these semantic constraints are tested separately.
+Homily's approximate word target guides at most one correction; a structurally
+complete draft within any explicit hard maximum may succeed outside that range,
+with optional `data.length_warning` (effective target and actual word count).
+Persistent malformed or over-cap output returns `invalid_model_output`;
+provider truncation remains `output_token_limit`.
 
 ## Test Layers
 

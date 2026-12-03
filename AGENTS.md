@@ -348,8 +348,10 @@ metadata.
 ### Role
 Generates and revises Italian homilies using full scripture texts, preferences,
 complete drafts and bounded theological context. Four-section structure and
-approximate word count are validated. Provider failures and persistently invalid
-output fail explicitly; no placeholder template is returned. There is no
+explicit maximum word count are hard constraints. Approximate length guides one
+correction; a complete eligible draft outside the preferred range carries
+`data.length_warning`. Persistently invalid output returns `invalid_model_output`;
+provider truncation returns `output_token_limit`. No placeholder template is returned. There is no
 independent theological evaluation or citation-entailment certification.
 
 ### Technology
@@ -389,7 +391,7 @@ Context Assembly (full readings, bounded sources, preferences, existing draft)
  ↓
 Model Composition (4 sections; one correction for invalid structure/length)
  ↓
-Structural Completeness + approximate word count (±15%)
+Structural Completeness + hard maximum; preferred range (±15%)
  ↓
 Format Response (A2A JSON-RPC 2.0)
 ```
