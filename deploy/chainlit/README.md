@@ -47,7 +47,7 @@ route or migrate their accounts and history into Chainlit. For the legacy Next.j
 client, use `AUTH_URL=http://localhost:3003`, `WS_URL=ws://localhost:8000/ws/chat`
 and include `http://localhost:3003` in `CORS_ORIGINS` if overriding the defaults.
 When using SSH tunnels, forward both ports 3003 and 8000. OpenWebUI remains pinned
-to v0.11.4; upgrades are independent of this cutover.
+to v0.13.0; upgrades are independent of this cutover.
 
 | Service | Image | Port | Notes |
 |---|---|---|---|

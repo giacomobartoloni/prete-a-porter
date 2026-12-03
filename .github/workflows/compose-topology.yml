@@ -69,7 +69,27 @@ jobs:
           assert dev["frontend"]["environment"]["AUTH_URL"] == "http://localhost:3003"
           assert dev["frontend"]["environment"]["WS_URL"] == "ws://localhost:8000/ws/chat"
           assert "http://localhost:3003" in dev["chat-orchestrator"]["environment"]["CORS_ORIGINS"].split(",")
-          assert dev["openwebui"]["image"].endswith(":v0.11.4")
+          openwebui = dev["openwebui"]
+          assert openwebui["image"].endswith(":v0.13.0")
+          openwebui_env = openwebui["environment"]
+          assert openwebui_env["OPENAI_API_BASE_URL"] == "http://chat-orchestrator:8000/v1"
+          assert openwebui_env["ENABLE_FORWARD_USER_INFO_HEADERS"] == "True"
+          connection = json.loads(openwebui_env["OPENAI_API_CONFIGS"])
+          assert connection["prete-a-porter"]["headers"]["X-OpenWebUI-Chat-Id"] == "{{CHAT_ID}}"
+          assert all(
+              openwebui_env[key] == "False"
+              for key in (
+                  "ENABLE_TITLE_GENERATION",
+                  "ENABLE_TAGS_GENERATION",
+                  "ENABLE_FOLLOW_UP_GENERATION",
+                  "ENABLE_AUTOCOMPLETE_GENERATION",
+                  "ENABLE_RETRIEVAL_QUERY_GENERATION",
+                  "ENABLE_SEARCH_QUERY_GENERATION",
+                  "ENABLE_IMAGE_PROMPT_GENERATION",
+                  "ENABLE_CONTEXT_COMPACTION",
+              )
+          )
+          assert isinstance(json.loads(openwebui_env["DEFAULT_INTERFACE_SETTINGS"]), dict)
           assert "a2a-inspector" not in dev
           assert "a2a-inspector" not in dev["frontend"].get("depends_on", {})
           assert "a2a-inspector" not in dev["openwebui"].get("depends_on", {})

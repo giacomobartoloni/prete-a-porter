@@ -211,7 +211,7 @@ OpenWebUI needs one manual step on first run: create the admin account, then sel
 |---|---|---|---|
 | prete-chat | 127.0.0.1:3000 → 8000 | Production Chainlit UI | `packages/prete-chat/Dockerfile` |
 | prete-chat-db | internal only | Chainlit users and conversation history | `postgres:17.6-alpine` |
-| openwebui | 127.0.0.1:3001 → 8080 | OpenWebUI local client (`dev` profile) | `ghcr.io/open-webui/open-webui:v0.11.4` |
+| openwebui | 127.0.0.1:3001 → 8080 | OpenWebUI local client (`dev` profile) | `ghcr.io/open-webui/open-webui:v0.13.0` |
 | frontend | 127.0.0.1:3003 → 3000 | Legacy Next.js client (`dev` profile) | `frontend/Dockerfile` |
 | chat-orchestrator | 8000 | WebSocket + OpenAI-compatible API, A2A coordinator | `packages/chat-orchestrator/Dockerfile` |
 | liturgy-agent | 8001 | Liturgical data retrieval | `packages/liturgy-agent/Dockerfile` |

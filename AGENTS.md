@@ -82,7 +82,7 @@ overlay); their accounts and history are not migrated into Chainlit.
 |-------|-----------|----------|-------------|
 | Frontend | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS | `frontend/` | 20+ TSX files |
 | Chat Orchestrator | FastAPI, LangGraph | `packages/chat-orchestrator/` | 11 Python + 2 utils |
-| Chat Shells | OpenWebUI v0.11.4 and Next.js 14 (`dev` profile); LibreChat v0.8.7 (`dev` profile overlay) | `deploy/`, `docker-compose.yml`, `frontend/` | — |
+| Chat Shells | OpenWebUI v0.13.0 and Next.js 14 (`dev` profile); LibreChat v0.8.7 (`dev` profile overlay) | `deploy/`, `docker-compose.yml`, `frontend/` | — |
 | Native UI | Chainlit 2.12.0 + SQLAlchemy/PostgreSQL data layer | `packages/prete-chat/` | 12 Python |
 | Liturgy Agent | LangGraph, BeautifulSoup, SQLite | `packages/liturgy-agent/` | 7 Python + 3 JSON lectionaries |
 | Homily Agent | LangGraph, ChromaDB, sentence-transformers | `packages/homily-agent/` | 7 Python + 4 RAG |
