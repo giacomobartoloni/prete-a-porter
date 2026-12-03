@@ -186,6 +186,7 @@ class TestHomilyContractDefinition:
             {"status": "error", "error": "invalid_request"},
             {"status": "error", "error": "deadline_exceeded"},
             {"status": "error", "error": "agent_busy"},
+            {"status": "error", "error": "output_token_limit"},
         ]
         request_model = GenerateRequestContract if name == "generate" else RefineRequestContract
         assert method["params"] == inline_schema(request_model)

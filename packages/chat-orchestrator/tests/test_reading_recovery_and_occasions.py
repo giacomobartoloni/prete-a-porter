@@ -33,6 +33,29 @@ def _weekday_complete() -> dict:
 
 
 @pytest.mark.asyncio
+async def test_generation_parse_warning_identifies_bad_argument(monkeypatch, caplog):
+    marker = "private-liturgical-data-value"
+    observed = []
+
+    async def request(data, occasion, preferences):
+        observed.append((data, occasion, preferences))
+        return {"status": "error", "error": "fixture"}
+
+    monkeypatch.setattr(tools, "request_homily_generation", request)
+    with caplog.at_level(logging.WARNING, logger="chat_orchestrator.tools"):
+        result = await tools.generate_homily.ainvoke({
+            "liturgical_data": f"not-json-{marker}",
+            "occasion": "mass",
+            "preferences": '{"tone":"formal"}',
+        })
+
+    assert result == {"status": "error", "error": "fixture"}
+    assert observed == [({}, "mass", {"tone": "formal"})]
+    assert "generate_homily.liturgical_data" in caplog.text
+    assert marker not in caplog.text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["generation", "refinement"])
 @pytest.mark.parametrize("recovery", ["complete", "matching", "absent", "mismatch"])
 async def test_sunday_second_recovery_before_homily(monkeypatch, tool_name, recovery):
@@ -284,6 +307,9 @@ async def test_generation_logger_error_branch_does_not_typeerror(monkeypatch, ca
     with caplog.at_level(logging.ERROR):
         result = await tools.request_homily_generation(payload, "mass")
     assert "error" in result
+    assert "missing_readings" in caplog.text
+    assert "first_reading" in caplog.text
+    assert "psalm" in caplog.text
 
 
 def _incomplete_meta_marriage() -> dict:

@@ -59,6 +59,21 @@ async def test_error_or_cancel_keeps_notice_out_of_model_context(view, partial):
     assert all(event[1] for event in Message.events if event[0] == "send")
 
 
+async def test_finish_persists_context_metadata_on_an_interrupted_answer(view):
+    await view.start()
+    await view.stream_token("Risposta parziale")
+    context = {"date": "2026-12-06", "occasion": "mass"}
+
+    await view.finish(
+        notice="Generazione interrotta",
+        metadata={"liturgical_context": context, "homily_context": None},
+    )
+
+    assert view.answer.metadata["liturgical_context"] == context
+    assert view.answer.metadata["homily_context"] is None
+    assert view.answer.metadata["model_content"] == "Risposta parziale"
+
+
 async def test_tool_end_shows_honest_wait_and_empty_completion_is_explicit(view):
     await view.start()
     await view.tool_finished()

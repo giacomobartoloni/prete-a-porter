@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import threading
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -50,6 +51,59 @@ async def call(http, **params):
     response = await http.post("/", headers=HEADERS, json=rpc(**params))
     assert response.status_code == 200
     return response.json()["result"]["message"]["parts"][0]["data"]
+
+
+@pytest.mark.asyncio
+async def test_invalid_request_logs_safe_field_diagnostics(credentials, caplog):
+    handler = AsyncMock()
+    app = create_homily_app(handler, agent_url=URL)
+    sensitive_value = "private-target-word-count-value"
+
+    with caplog.at_level(logging.WARNING, logger="homily_agent.sdk"):
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH
+            ) as http:
+                result = await call(
+                    http,
+                    preferences={"target_word_count": sensitive_value},
+                )
+
+    assert result == {"status": "error", "error": "invalid_request"}
+    assert "target_word_count" in caplog.text
+    assert "int_type" in caplog.text
+    assert sensitive_value not in caplog.text
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_invalid_request_logs_safe_domain_reason(credentials, caplog):
+    handler = AsyncMock()
+    app = create_homily_app(handler, agent_url=URL)
+    sensitive_value = "private-date-value"
+    liturgical_data = {
+        **READINGS,
+        "metadata": {
+            "date": sensitive_value,
+            "occasion": "mass",
+            "season": "Ordinary",
+            "color": "Green",
+            "year_cycle": "A",
+            "sunday_or_weekday": "Weekday",
+        },
+    }
+
+    with caplog.at_level(logging.WARNING, logger="homily_agent.sdk"):
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH
+            ) as http:
+                result = await call(http, liturgical_data=liturgical_data)
+
+    assert result == {"status": "error", "error": "invalid_request"}
+    assert "metadata_date_conflict" in caplog.text
+    assert sensitive_value not in caplog.text
+    handler.assert_not_awaited()
 
 
 async def list_tasks(http):
@@ -181,6 +235,56 @@ async def test_integral_word_count_and_full_draft_reach_real_model(credentials):
             assert observed[0]["target_word_count"] == 200
             assert type(observed[0]["target_word_count"]) is int
             assert len(observed) == 1
+
+
+@pytest.mark.asyncio
+async def test_provider_output_limit_crosses_real_graph_as_structured_error(credentials, caplog):
+    from openai import LengthFinishReasonError
+    from openai.types.chat import ChatCompletion
+
+    private_output = "private partial homily prose"
+    completion = ChatCompletion(
+        id="truncated",
+        choices=[
+            {
+                "index": 0,
+                "finish_reason": "length",
+                "message": {"role": "assistant", "content": private_output},
+            }
+        ],
+        created=0,
+        model="fixture-model",
+        object="chat.completion",
+        usage={"completion_tokens": 8192, "prompt_tokens": 20, "total_tokens": 8212},
+    )
+    calls = []
+
+    class TruncatedModel:
+        async def ainvoke(self, messages):
+            calls.append(messages)
+            raise LengthFinishReasonError(completion=completion)
+
+    app = create_homily_app(handler_with(TruncatedModel()), agent_url=URL)
+    with caplog.at_level(logging.WARNING):
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH
+            ) as http:
+                response = await http.post(
+                    "/", headers=HEADERS, json=rpc(preferences={"target_word_count": 1800})
+                )
+
+    assert response.status_code == 200
+    result = response.json()["result"]["message"]["parts"][0]["data"]
+    assert result == {
+        "status": "error",
+        "error": "output_token_limit",
+        "message": "The model response reached its output limit before it could return a complete homily.",
+    }
+    assert len(calls) == 1
+    assert private_output not in response.text
+    assert private_output not in caplog.text
+    assert "8192" in caplog.text
 
 
 @pytest.mark.asyncio

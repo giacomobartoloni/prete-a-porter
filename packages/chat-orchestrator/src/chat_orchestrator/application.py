@@ -11,7 +11,7 @@ because that is what every adapter already builds.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any, Literal
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage
@@ -194,6 +194,8 @@ async def stream_chat(
     config: Mapping[str, Any] | None = None,
     preferences: ChatPreferences | None = None,
     liturgical_context: dict[str, Any] | None = None,
+    homily_context: dict[str, Any] | None = None,
+    on_state_update: Callable[[dict[str, Any]], None] | None = None,
 ) -> AsyncIterator[tuple[object, dict[str, Any]]]:
     """Stream one graph run as native LangGraph ``(chunk, metadata)`` tuples.
 
@@ -212,9 +214,21 @@ async def stream_chat(
     context = parse_liturgical_context(liturgical_context)
     if context:
         state["liturgical_context"] = context
+    draft = parse_liturgical_context(homily_context)
+    if draft:
+        state["homily_context"] = draft
     if preferences is not None:
         state["preference_overrides"] = preferences.model_dump(exclude_none=True)
     invocation_config = {"recursion_limit": RECURSION_LIMIT, **(config or {})}
+    stream_mode = ["messages", "values"] if on_state_update else "messages"
+    stream_options = {"stream_mode": stream_mode}
+    if on_state_update:
+        stream_options["version"] = "v2"
     async with asyncio.timeout(get_chat_timeout_seconds()):
-        async for chunk, metadata in graph.astream(state, config=invocation_config, stream_mode="messages"):
-            yield chunk, metadata
+        async for part in graph.astream(state, config=invocation_config, **stream_options):
+            if on_state_update is None:
+                yield part
+            elif part["type"] == "values":
+                on_state_update(part["data"])
+            elif part["type"] == "messages":
+                yield part["data"]

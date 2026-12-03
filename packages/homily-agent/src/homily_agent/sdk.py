@@ -18,9 +18,22 @@ from prete_agent_support.sdk_messages import (
     InvalidAgentResult, read_object, require_json_message, structured_message,
 )
 from prete_agent_support.sdk_server import create_sdk_app
+from homily_agent.errors import HomilyOutputLimitError
 from homily_agent.state import LiturgicalReading, UserPreferences
 
 logger = logging.getLogger(__name__)
+
+_VALIDATION_REASON_CODES = {
+    "Value error, A complete existing draft is required": "existing_draft_required",
+    "Value error, A generation request cannot include a draft": "draft_not_allowed_for_generation",
+    "Value error, An explicit liturgical date is required": "liturgical_date_required",
+    "Value error, Conflicting occasion": "occasion_conflict",
+    "Value error, Invalid date": "invalid_date",
+    "Value error, Conflicting date": "metadata_date_conflict",
+    "Value error, Incomplete readings": "incomplete_required_readings",
+    "Value error, Incomplete optional reading": "incomplete_optional_reading",
+    "Value error, Unknown preferences": "unknown_preference_keys",
+}
 
 
 class HomilyRequest(BaseModel):
@@ -118,11 +131,27 @@ class HomilyExecutor(AgentExecutor):
                 raise InvalidAgentResult("Expected user message")
             require_json_message(context.message)
             request = HomilyRequest.model_validate(read_object(context.message))
-        except (ValidationError, InvalidAgentResult):
+        except ValidationError as exc:
+            safe_errors = []
+            for error in exc.errors(include_url=False, include_context=False, include_input=False):
+                detail = {"loc": error["loc"], "type": error["type"]}
+                reason_code = _VALIDATION_REASON_CODES.get(error.get("msg", ""))
+                if reason_code:
+                    detail["reason"] = reason_code
+                elif not error["loc"] and error["type"] == "value_error":
+                    detail["reason"] = "domain_validation"
+                safe_errors.append(detail)
+            logger.warning("Rejected homily request validation: %s", safe_errors)
+            result = {"status": "error", "error": "invalid_request"}
+        except InvalidAgentResult as exc:
+            logger.warning("Rejected homily message structure (%s)", type(exc).__name__)
             result = {"status": "error", "error": "invalid_request"}
         else:
             try:
                 result = await self._run(request)
+            except HomilyOutputLimitError as exc:
+                logger.warning("Homily provider stopped at its output token limit")
+                result = {"status": "error", "error": "output_token_limit", "message": str(exc)}
             except Exception as exc:
                 logger.error("Unexpected homily failure (%s)", type(exc).__name__)
                 raise InternalError("Internal error") from None

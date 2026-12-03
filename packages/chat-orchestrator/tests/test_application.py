@@ -292,6 +292,37 @@ class TestStreamChat:
         assert capture["stream_mode"] == "messages"
 
     @pytest.mark.asyncio
+    async def test_stream_chat_forwards_graph_state_updates(self, monkeypatch):
+        capture: dict = {}
+        selected = {"date": "2026-12-13", "occasion": "mass"}
+
+        async def fake_astream(payload, config=None, stream_mode=None, version=None, **kwargs):
+            capture["stream_mode"] = stream_mode
+            capture["version"] = version
+            yield {"type": "values", "data": {"liturgical_context": selected}}
+            yield {
+                "type": "messages",
+                "data": (AIMessageChunk(content="Omelia pronta"), {"langgraph_node": "agent"}),
+            }
+
+        graph = _graph_mock(astream=fake_astream)
+        monkeypatch.setattr(application, "get_graph", AsyncMock(return_value=graph))
+        updates = []
+
+        chunks = [
+            item
+            async for item in stream_chat(
+                [ChatMessage(role="user", content="Prepara un'omelia")],
+                on_state_update=updates.append,
+            )
+        ]
+
+        assert capture["stream_mode"] == ["messages", "values"]
+        assert capture["version"] == "v2"
+        assert updates == [{"liturgical_context": selected}]
+        assert [chunk.content for chunk, _metadata in chunks] == ["Omelia pronta"]
+
+    @pytest.mark.asyncio
     async def test_session_id_is_added_only_when_provided(self, monkeypatch):
         capture: dict = {}
         graph = self._streaming_graph(capture=capture)

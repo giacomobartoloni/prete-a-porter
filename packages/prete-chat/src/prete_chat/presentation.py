@@ -63,12 +63,18 @@ class TurnPresentation:
         else:
             await self.answer.stream_token(text)
 
-    async def finish(self, notice: str | None = None, actions: list | None = None) -> None:
+    async def finish(
+        self,
+        notice: str | None = None,
+        actions: list | None = None,
+        metadata: dict | None = None,
+    ) -> None:
         """Finalize success or interruption, excluding notices from model history."""
         await self._clear_status()
         if self.answer is None:
             self.answer = cl.Message(
-                content=notice or EMPTY_RESPONSE_NOTICE, metadata={history.MODEL_CONTENT_METADATA_KEY: ""}
+                content=notice or EMPTY_RESPONSE_NOTICE,
+                metadata={history.MODEL_CONTENT_METADATA_KEY: "", **(metadata or {})},
             )
             await self.answer.send()
             return
@@ -76,5 +82,9 @@ class TurnPresentation:
             self.answer.content += "\n\n" + notice
         elif self.model_text.strip():
             self.answer.actions = actions or []
-        self.answer.metadata[history.MODEL_CONTENT_METADATA_KEY] = self.model_text
+        self.answer.metadata = {
+            **(self.answer.metadata or {}),
+            **(metadata or {}),
+            history.MODEL_CONTENT_METADATA_KEY: self.model_text,
+        }
         await self.answer.update()

@@ -324,3 +324,1999 @@ async def test_failed_refinement_never_changes_profile_or_ui_overrides(monkeypat
     result = await graph.tools_node(state)
     assert result["liturgical_context"] == context
     assert result["preference_overrides"] == {"target_audience": "youth"}
+
+
+def _full_reading_context(day: str, gospel: str) -> dict:
+    data = {
+        "date": day,
+        "occasion": "mass",
+        "metadata": {
+            "date": day,
+            "occasion": "mass",
+            "season": "Advent",
+            "color": "Purple",
+            "year_cycle": "B",
+            "sunday_or_weekday": "Sunday",
+        },
+        "first_reading": {"reference": "Is 40", "text": "prima lettura", "type": "First"},
+        "psalm": {"reference": "Sal 85", "text": "salmo", "type": "Psalm"},
+        "second_reading": {"reference": "2 Pt 3", "text": "seconda lettura", "type": "Second"},
+        "gospel": {"reference": "Mc 1", "text": gospel, "type": "Gospel"},
+    }
+    return {"date": day, "occasion": "mass", "liturgical_data": data}
+
+
+def _freeze_today(monkeypatch, value: str = "2026-12-03") -> None:
+    from datetime import datetime
+
+    from chat_orchestrator import graph
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromisoformat(f"{value}T12:00:00")
+
+    monkeypatch.setattr(graph, "datetime", FrozenDateTime)
+    monkeypatch.setattr(tools, "datetime", FrozenDateTime)
+
+
+@pytest.mark.asyncio
+async def test_generation_reuses_selected_readings_before_liturgy_call(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    selected = _full_reading_context("2026-12-06", "Vangelo di domenica prossima")
+    today = tools._today_iso()
+    reading_calls = []
+    homily_calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            reading_calls.append(args)
+            return {"status": "success", "date": today, "occasion": "mass", "data": {}}
+
+    class Generation:
+        async def ainvoke(self, args):
+            homily_calls.append(args)
+            return {
+                "status": "success",
+                "data": {"homily": {"liturgical_date": "2026-12-06", "occasion": "mass"}},
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per bambini"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "sunday", "date": today},
+                    },
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "liturgical_data": json.dumps({"date": today, "gospel": {"text": "wrong"}}),
+                            "occasion": "mass",
+                        },
+                    },
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert reading_calls == []
+    assert json.loads(homily_calls[0]["liturgical_data"]) == selected["liturgical_data"]
+    assert result["liturgical_context"]["date"] == "2026-12-06"
+    assert result["homily_context"]["date"] == "2026-12-06"
+
+
+@pytest.mark.asyncio
+async def test_explicit_natural_date_wins_over_relative_calculation(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    old = _full_reading_context("2026-12-06", "Vangelo precedente")
+    fresh = _full_reading_context("2026-12-13", "Vangelo del 13 dicembre")
+    reading_calls = []
+    homily_calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            reading_calls.append(args)
+            if args["date"] == "2026-12-20":
+                return {"status": "error", "date": args["date"]}
+            return {"status": "success", "date": "2026-12-13", "occasion": "mass", "data": fresh["liturgical_data"]}
+
+    class Generation:
+        async def ainvoke(self, args):
+            homily_calls.append(args)
+            return {
+                "status": "success",
+                "data": {"homily": {"liturgical_date": "2026-12-13", "occasion": "mass"}},
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara l'omelia per domenica 13 dicembre"),
+            AIMessage(
+                content="",
+                tool_calls=[{"id": "date", "name": "calculate_date", "args": {"query": "next Sunday"}}],
+            ),
+            ToolMessage(content="Sunday, December 06, 2026", tool_call_id="date", name="calculate_date"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "failed-read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "sunday", "date": "2026-12-20"},
+                    },
+                    {"id": "read", "name": "get_liturgical_readings", "args": {"occasion": "sunday", "date": "2026-12-13"}},
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {"liturgical_data": json.dumps(fresh["liturgical_data"]), "occasion": "mass"},
+                    },
+                ],
+            ),
+        ],
+        "liturgical_context": old,
+        "homily_context": old,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert reading_calls == [
+        {"occasion": "sunday", "date": "2026-12-20"},
+        {"occasion": "sunday", "date": "2026-12-13"},
+    ]
+    assert json.loads(homily_calls[0]["liturgical_data"]) == fresh["liturgical_data"]
+    assert result["liturgical_context"]["date"] == "2026-12-13"
+    assert result["homily_context"]["date"] == "2026-12-13"
+
+
+@pytest.mark.asyncio
+async def test_multiple_explicit_reading_dates_are_matched_to_their_own_context(monkeypatch):
+    import ast
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo del 6 dicembre")
+    today = tools._today_iso()
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            fresh = _full_reading_context(args["date"], f"Vangelo del {args['date']}")
+            return {
+                "status": "success",
+                "date": args["date"],
+                "occasion": "mass",
+                "data": fresh["liturgical_data"],
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Confronta le letture del 2026-11-29 e del 2026-12-06"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "november",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-11-29"},
+                    },
+                    {
+                        "id": "december",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-06"},
+                    },
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "2026-11-29"}]
+    reading_results = [ast.literal_eval(message.content) for message in result["messages"]]
+    assert [reading["date"] for reading in reading_results] == ["2026-11-29", "2026-12-06"]
+
+
+@pytest.mark.asyncio
+async def test_comparison_across_tool_rounds_fetches_each_requested_date(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo del 6 dicembre")
+    today = tools._today_iso()
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            fresh = _full_reading_context(args["date"], f"Vangelo del {args['date']}")
+            return {
+                "status": "success",
+                "date": args["date"],
+                "occasion": "mass",
+                "data": fresh["liturgical_data"],
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    user = HumanMessage(content="Confronta prima e seconda domenica di Avvento")
+    first_call = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "id": "first",
+                "name": "get_liturgical_readings",
+                "args": {"occasion": "mass", "date": "2026-11-29"},
+            }
+        ],
+    )
+    first = await graph.tools_node({"messages": [user, first_call], "liturgical_context": selected})
+    first_result = ToolMessage(
+        content=first["messages"][0].content,
+        tool_call_id="first",
+        name="get_liturgical_readings",
+    )
+    second_call = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "id": "second",
+                "name": "get_liturgical_readings",
+                "args": {"occasion": "mass", "date": "2026-12-06"},
+            }
+        ],
+    )
+
+    await graph.tools_node(
+        {
+            "messages": [user, first_call, first_result, second_call],
+            "liturgical_context": first["liturgical_context"],
+        }
+    )
+
+    assert [call["date"] for call in calls] == ["2026-11-29", "2026-12-06"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("date_succeeded", [False, True])
+async def test_unrelated_or_failed_date_resolution_does_not_replace_selected_readings(monkeypatch, date_succeeded):
+    from datetime import date
+
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from chat_orchestrator import graph
+
+    selected = _full_reading_context("2026-12-06", "Vangelo del 6 dicembre")
+    today = tools._today_iso()
+    today_text = date.fromisoformat(today).strftime("%A, %B %d, %Y")
+    date_output = today_text if date_succeeded else f"Could not parse date query: 'today'. Today is {today_text}."
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "date": args.get("date")}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Perché non hai potuto preparare l'omelia?"),
+            AIMessage(
+                content="",
+                tool_calls=[{"id": "date", "name": "calculate_date", "args": {"query": "today"}}],
+            ),
+            ToolMessage(content=date_output, tool_call_id="date", name="calculate_date"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": today},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == []
+    assert result["liturgical_context"]["date"] == "2026-12-06"
+
+
+@pytest.mark.asyncio
+async def test_generation_does_not_replace_requested_ritual_readings_with_mass_context(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    mass = _full_reading_context("2026-12-06", "Vangelo della domenica")
+    ritual_data = {
+        "date": "2026-12-12",
+        "occasion": "marriage",
+        "first_reading": {"reference": "Tb 8", "text": "lettura scelta", "type": "First"},
+        "psalm": {"reference": "Sal 128", "text": "salmo scelto", "type": "Psalm"},
+        "gospel": {"reference": "Mt 19", "text": "vangelo scelto", "type": "Gospel"},
+    }
+    observed = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            observed.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per un matrimonio"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {"liturgical_data": json.dumps(ritual_data), "occasion": "marriage"},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": mass,
+    }
+
+    await graph.tools_node(state)
+
+    assert observed[0]["occasion"] == "marriage"
+    assert json.loads(observed[0]["liturgical_data"]) == ritual_data
+
+
+@pytest.mark.asyncio
+async def test_refinement_stays_with_its_draft_after_a_ritual_selection(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    draft = _full_reading_context("2026-12-06", "Vangelo della bozza")
+    observed = []
+
+    class Refinement:
+        async def ainvoke(self, args):
+            observed.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "refine_homily", Refinement())
+    state = {
+        "messages": [
+            HumanMessage(content="Rivedi l'omelia precedente"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "refine",
+                        "name": "refine_homily",
+                        "args": {
+                            "liturgical_data": json.dumps({"date": "2026-12-12", "occasion": "marriage"}),
+                            "occasion": "marriage",
+                            "existing_draft": "Omelia della Messa del 6 dicembre",
+                        },
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": {"date": "2026-12-12", "occasion": "marriage"},
+        "homily_context": draft,
+    }
+
+    await graph.tools_node(state)
+
+    assert observed[0]["occasion"] == "mass"
+    assert json.loads(observed[0]["liturgical_data"]) == draft["liturgical_data"]
+
+
+@pytest.mark.asyncio
+async def test_generation_does_not_fall_back_to_old_readings_when_requested_date_is_missing(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    old = _full_reading_context("2026-12-06", "Vangelo precedente")
+    calls = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per il 2026-12-13"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "liturgical_data": json.dumps(old["liturgical_data"]),
+                            "occasion": "mass",
+                        },
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": old,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == []
+    assert "requested_readings_unavailable" in result["messages"][0].content
+    assert result["liturgical_context"]["date"] == "2026-12-06"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("generation_date", ["2026-12-06", "2026-12-13"])
+async def test_failed_natural_date_fetch_cannot_generate_with_old_or_relabelled_sunday(monkeypatch, generation_date):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    old = _full_reading_context("2026-12-06", "Vangelo del 6 dicembre")
+    supplied = _full_reading_context(generation_date, "Testo dal payload del modello")
+    reading_calls = []
+    generation_calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            reading_calls.append(args)
+            return {"status": "error", "error": "upstream unavailable"}
+
+    class Generation:
+        async def ainvoke(self, args):
+            generation_calls.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Fammi l'omelia per domenica 13 dicembre"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-13"},
+                    },
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "liturgical_data": json.dumps(supplied["liturgical_data"]),
+                            "occasion": "mass",
+                        },
+                    },
+                ],
+            ),
+        ],
+        "liturgical_context": old,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert reading_calls == [{"occasion": "mass", "date": "2026-12-13"}]
+    assert generation_calls == []
+    assert "requested_readings_unavailable" in result["messages"][1].content
+
+
+@pytest.mark.asyncio
+async def test_generation_pins_selected_readings_when_user_does_not_request_a_new_date(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    old = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    fresh = _full_reading_context("2026-12-13", "Vangelo del 13 dicembre")
+    observed = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            observed.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per bambini su queste letture"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {"liturgical_data": json.dumps(fresh["liturgical_data"]), "occasion": "mass"},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": old,
+    }
+
+    await graph.tools_node(state)
+
+    assert json.loads(observed[0]["liturgical_data"]) == old["liturgical_data"]
+
+
+@pytest.mark.asyncio
+async def test_mass_today_does_not_reuse_a_different_selected_sunday(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    today = tools._today_iso()
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "error": "upstream unavailable"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per la Messa di oggi"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": today},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": today}]
+
+
+@pytest.mark.asyncio
+async def test_implicit_relative_today_result_does_not_replace_selected_readings(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    today = tools._today_iso()
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    current = _full_reading_context(today, "Vangelo di oggi")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {
+                "status": "success",
+                "date": today,
+                "occasion": "mass",
+                "data": current["liturgical_data"],
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Oggi prepara una bozza per queste letture"),
+            AIMessage(
+                content="",
+                tool_calls=[{"id": "read", "name": "get_liturgical_readings", "args": {"occasion": "mass", "date": "oggi"}}],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "oggi"}]
+    assert result["liturgical_context"]["date"] == "2026-12-06"
+    assert graph.json_object(result["messages"][0].content)["date"] == today
+
+
+@pytest.mark.asyncio
+async def test_invalid_explicit_date_is_sent_to_liturgy_validation(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "error": "invalid_date"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Quali sono le letture del 31 febbraio 2026?"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-02-31"},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "2026-02-31"}]
+
+
+@pytest.mark.asyncio
+async def test_generation_requires_retrieved_readings_for_explicit_new_date(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    old = _full_reading_context("2026-12-06", "Vangelo precedente")
+    fresh = _full_reading_context("2026-12-13", "Vangelo richiesto")
+    observed = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            observed.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per il 2026-12-13"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "liturgical_data": json.dumps({"status": "success", "data": fresh["liturgical_data"]}),
+                            "occasion": "mass",
+                        },
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": old,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert observed == []
+    assert "requested_readings_unavailable" in result["messages"][0].content
+
+
+def test_current_date_is_treated_as_a_default_unless_the_user_requested_it():
+    from chat_orchestrator import graph
+
+    context = _full_reading_context("2099-12-06", "Vangelo selezionato")
+    today = tools._today_iso()
+    args = {"occasion": "mass", "date": today}
+
+    assert graph._saved_readings_result(dict(args), context, set()) is not None
+    assert graph._saved_readings_result({**args, "date": "oggi"}, context, set()) is None
+    assert graph._saved_readings_result({**args, "date": "oggi"}, context, {today}) is None
+    assert graph._saved_readings_result(dict(args), context, {today}) is None
+
+
+def test_today_is_explicit_only_when_tied_to_a_readings_request():
+    from chat_orchestrator.context import is_today_readings_request
+
+    assert is_today_readings_request("Quali sono le letture di oggi?")
+    assert is_today_readings_request("Prepara un'omelia per la Messa di oggi")
+    assert is_today_readings_request("Confronta oggi con il 13 dicembre")
+    assert not is_today_readings_request("Oggi prepara una bozza per queste letture")
+
+
+@pytest.mark.asyncio
+async def test_explicit_iso_date_can_replace_selected_readings(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    old = _full_reading_context("2026-12-06", "Vangelo precedente")
+    fresh = _full_reading_context("2026-12-13", "Vangelo del 13 dicembre")
+    observed = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            observed.append(args)
+            return {"status": "success", "date": "2026-12-13", "occasion": "mass", "data": fresh["liturgical_data"]}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Quali sono le letture del 2026-12-13?"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"id": "read", "name": "get_liturgical_readings", "args": {"occasion": "sunday", "date": "2026-12-13"}}
+                ],
+            ),
+        ],
+        "liturgical_context": old,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert observed == [{"occasion": "sunday", "date": "2026-12-13"}]
+    assert result["liturgical_context"]["date"] == "2026-12-13"
+
+
+@pytest.mark.asyncio
+async def test_explicit_date_fills_a_missing_reading_tool_date(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    fresh = _full_reading_context("2026-12-13", "Vangelo richiesto")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "success", "date": args["date"], "occasion": "mass", "data": fresh["liturgical_data"]}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Quali sono le letture del 2026-12-13?"),
+            AIMessage(
+                content="",
+                tool_calls=[{"id": "read", "name": "get_liturgical_readings", "args": {"occasion": "mass"}}],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "2026-12-13"}]
+    assert result["liturgical_context"]["date"] == "2026-12-13"
+
+
+@pytest.mark.asyncio
+async def test_explicit_iso_date_still_overrides_after_a_preliminary_tool(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    requested = _full_reading_context("2026-12-13", "Vangelo richiesto")
+    reading_calls = []
+    responses = [
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "today", "name": "get_current_date", "args": {}}],
+        ),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "id": "read",
+                    "name": "get_liturgical_readings",
+                    "args": {"occasion": "mass", "date": "2026-12-06"},
+                }
+            ],
+        ),
+        AIMessage(content="Ecco le letture richieste."),
+    ]
+
+    class Model:
+        def bind_tools(self, tools):
+            return self
+
+        async def ainvoke(self, messages):
+            return responses.pop(0)
+
+    class CurrentDate:
+        async def ainvoke(self, args):
+            return {"date": "2026-12-03"}
+
+    class Readings:
+        async def ainvoke(self, args):
+            reading_calls.append(args)
+            return {
+                "status": "success",
+                "date": args["date"],
+                "occasion": "mass",
+                "data": requested["liturgical_data"],
+            }
+
+    monkeypatch.setattr(graph, "get_llm", lambda: Model())
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_current_date", CurrentDate())
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    runnable = await graph.create_graph()
+
+    result = await runnable.ainvoke(
+        {
+            "messages": [HumanMessage(content="Quali sono le letture del 2026-12-13?")],
+            "liturgical_context": selected,
+        },
+        config={"recursion_limit": 15},
+    )
+
+    assert reading_calls == [{"occasion": "mass", "date": "2026-12-13"}]
+    assert result["liturgical_context"]["date"] == "2026-12-13"
+
+
+@pytest.mark.asyncio
+async def test_later_today_reading_is_preserved_in_a_comparison(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    today = tools._today_iso()
+    first = _full_reading_context("2026-12-13", "Vangelo del 13 dicembre")
+    current = _full_reading_context(today, "Vangelo di oggi")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            readings = first if args["date"] == "2026-12-13" else current
+            return {
+                "status": "success",
+                "date": args["date"],
+                "occasion": "mass",
+                "data": readings["liturgical_data"],
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Confronta le letture del 2026-12-13 con quelle di oggi"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read-today",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": today},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": first,
+        "requested_dates": {"2026-12-13"},
+        "reading_lookups_started": True,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": today}]
+    assert result["liturgical_context"]["date"] == today
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model_date", ["2026-12-03", "oggi", "2026-12-06"])
+async def test_explicit_iso_date_overrides_one_model_supplied_reading_date(monkeypatch, model_date):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    requested = _full_reading_context("2026-12-13", "Vangelo richiesto")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {
+                "status": "success",
+                "date": args["date"],
+                "occasion": "mass",
+                "data": requested["liturgical_data"],
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Quali sono le letture del 2026-12-13?"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": model_date},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "2026-12-13"}]
+    assert result["liturgical_context"]["date"] == "2026-12-13"
+
+
+@pytest.mark.asyncio
+async def test_failed_reading_keeps_effective_date_and_successful_retry_unblocks_generation(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    requested = _full_reading_context("2026-12-13", "Vangelo richiesto")
+    reading_calls = []
+    generation_calls = []
+    responses = [
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"id": "read-1", "name": "get_liturgical_readings", "args": {"occasion": "mass"}}
+            ],
+        ),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "id": "generate-1",
+                    "name": "generate_homily",
+                    "args": {"occasion": "mass", "liturgical_data": json.dumps(requested["liturgical_data"])},
+                }
+            ],
+        ),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "id": "read-2",
+                    "name": "get_liturgical_readings",
+                    "args": {"occasion": "mass", "date": "2026-12-13"},
+                }
+            ],
+        ),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "id": "generate-2",
+                    "name": "generate_homily",
+                    "args": {"occasion": "mass", "liturgical_data": json.dumps(requested["liturgical_data"])},
+                }
+            ],
+        ),
+        AIMessage(content="Omelia pronta"),
+    ]
+
+    class Model:
+        def bind_tools(self, tools):
+            return self
+
+        async def ainvoke(self, messages):
+            return responses.pop(0)
+
+    class Readings:
+        async def ainvoke(self, args):
+            reading_calls.append(args)
+            if len(reading_calls) == 1:
+                return {"status": "error", "date": args["date"], "error": "upstream unavailable"}
+            return {
+                "status": "success",
+                "date": args["date"],
+                "occasion": "mass",
+                "data": requested["liturgical_data"],
+            }
+
+    class Generation:
+        async def ainvoke(self, args):
+            generation_calls.append(args)
+            return {
+                "status": "success",
+                "data": {"homily": {"liturgical_date": "2026-12-13", "occasion": "mass"}},
+            }
+
+    monkeypatch.setattr(graph, "get_llm", lambda: Model())
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    runnable = await graph.create_graph()
+    result = await runnable.ainvoke(
+        {
+            "messages": [HumanMessage(content="Quali sono le letture del 2026-12-13?")],
+            "liturgical_context": selected,
+        },
+        config={"recursion_limit": 15},
+    )
+
+    assert reading_calls == [
+        {"occasion": "mass", "date": "2026-12-13"},
+        {"occasion": "mass", "date": "2026-12-13"},
+    ]
+    assert len(generation_calls) == 1
+    assert json.loads(generation_calls[0]["liturgical_data"]) == requested["liturgical_data"]
+    assert result["failed_readings"] == set()
+    assert result["liturgical_context"]["date"] == "2026-12-13"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "user_text",
+    [
+        "Prepara un'omelia per il 2026-12-13",
+        "Quali sono le letture di domenica prossima?",
+    ],
+)
+async def test_failed_requested_date_cannot_be_replaced_by_model_fallback(monkeypatch, user_text):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "date": args["date"], "error": "upstream unavailable"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content=user_text),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "fallback-read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-03"},
+                    }
+                ],
+            ),
+        ],
+        "requested_dates": {"2026-12-13"},
+        "failed_readings": {("mass", "2026-12-13")},
+        "reading_lookups_started": True,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "2026-12-13"}]
+    assert result["requested_dates"] == {"2026-12-13"}
+    assert result["failed_readings"] == {("mass", "2026-12-13")}
+
+
+@pytest.mark.asyncio
+async def test_today_reading_retry_stays_on_today(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    today = "2026-12-03"
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "date": args["date"], "error": "upstream unavailable"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per la Messa di oggi"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "tomorrow-fallback",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-04"},
+                    }
+                ],
+            ),
+        ],
+        "requested_dates": {today},
+        "failed_readings": {("mass", today)},
+        "reading_lookups_started": True,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": today}]
+    assert result["requested_dates"] == {today}
+
+
+def test_requested_reading_dates_uses_the_graph_clock_for_today(monkeypatch):
+    from datetime import date as real_date
+
+    from chat_orchestrator import context
+
+    class HostDate:
+        @classmethod
+        def today(cls):
+            return real_date(2026, 12, 6)
+
+    monkeypatch.setattr(context, "date", HostDate)
+    result = context.requested_reading_dates(
+        "Prepara un'omelia per la Messa di oggi",
+        [{"name": "get_liturgical_readings", "args": {"date": "2026-12-04"}}],
+        today="2026-12-03",
+    )
+
+    assert result == {"2026-12-03"}
+
+
+@pytest.mark.parametrize(
+    "user_text",
+    [
+        "Cita il discorso del 2026-11-07 e prepara un'omelia per il 2026-12-13",
+        "Cita l'omelia del 7 novembre e prepara un'omelia per il 2026-12-13",
+        "Prepara un'omelia per il 2026-12-13 e cita il discorso del 2026-11-07",
+    ],
+)
+def test_cited_source_date_does_not_hide_requested_homily_date(user_text):
+    from chat_orchestrator.context import requested_reading_dates
+
+    result = requested_reading_dates(
+        user_text,
+        [{"name": "get_liturgical_readings", "args": {"date": "2026-12-13"}}],
+        prior_dates={"2026-12-06"},
+        prior_reading_lookups=True,
+        today="2026-12-03",
+    )
+
+    assert result == {"2026-12-13"}
+
+
+@pytest.mark.parametrize(
+    ("user_text", "expected"),
+    [
+        (
+            "Prepara un'omelia su queste letture e cita un discorso di Papa Francesco del 2016-11-20",
+            "2026-12-06",
+        ),
+        (
+            "Prepara un'omelia su queste letture e cita un’omelia del 2016-11-20",
+            "2026-12-06",
+        ),
+        (
+            "Cita il discorso del 2026-11-06, menziona il testo del 2026-11-07 "
+            "e prepara un'omelia per il 2026-12-13",
+            "2026-12-13",
+        ),
+        ("Cita il testo del Vangelo del 2026-12-13 e spiegamelo", "2026-12-13"),
+        ("Cita il discorso di Francesco nell'omelia del 2026-12-13", "2026-12-13"),
+    ],
+)
+def test_citation_dates_do_not_override_the_selected_or_requested_readings(user_text, expected):
+    from chat_orchestrator.context import pinned_reading_date, requested_reading_dates
+
+    prior_dates = {"2026-12-06"}
+    today = "2026-12-03"
+    assert pinned_reading_date(user_text, prior_dates, True, today=today) == expected
+
+    result = requested_reading_dates(
+        user_text,
+        [{"name": "get_liturgical_readings", "args": {"date": "2026-12-13"}}],
+        prior_dates=prior_dates,
+        prior_reading_lookups=True,
+        today=today,
+    )
+
+    assert result == {expected}
+
+
+@pytest.mark.parametrize(
+    ("user_text", "expected"),
+    [
+        ("Cita il Vangelo di oggi e spiegamelo", "2026-12-03"),
+        ("Cita il Vangelo di domani e spiegamelo", "2026-12-04"),
+        ("Cita il Vangelo del 2026-12-13 e spiegamelo", "2026-12-13"),
+        ("Explain today's Gospel", "2026-12-03"),
+        ("Explain tomorrow's Gospel", "2026-12-04"),
+        ("Explain today’s Gospel", "2026-12-03"),
+        ("Explain tomorrow’s Gospel", "2026-12-04"),
+        ("For today’s Mass, prepare a homily", "2026-12-03"),
+    ],
+)
+def test_date_for_requested_gospel_overrides_an_earlier_selection(user_text, expected):
+    from chat_orchestrator.context import requested_reading_dates
+
+    result = requested_reading_dates(
+        user_text,
+        [{"name": "get_liturgical_readings", "args": {"date": "2026-12-06"}}],
+        prior_dates={"2026-12-06"},
+        prior_reading_lookups=True,
+        today="2026-12-03",
+    )
+
+    assert result == {expected}
+
+
+@pytest.mark.asyncio
+async def test_implicit_today_after_a_cached_reading_keeps_the_selected_date(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "success", "date": args["date"], "data": selected["liturgical_data"]}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Fammi un'omelia per bambini"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "implicit-today",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-03"},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+        "reading_lookups_started": True,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == []
+    assert result["liturgical_context"]["date"] == "2026-12-06"
+
+
+@pytest.mark.asyncio
+async def test_natural_date_correction_can_replace_an_earlier_wrong_lookup(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo del primo tentativo")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            corrected = _full_reading_context(args["date"], "Vangelo corretto")
+            return {
+                "status": "success",
+                "date": args["date"],
+                "occasion": "mass",
+                "data": corrected["liturgical_data"],
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per domenica 13 dicembre"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "corrected-date",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-13"},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+        "requested_dates": {"2026-12-06"},
+        "failed_readings": {("mass", "2026-12-06")},
+        "reading_lookups_started": True,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "2026-12-13"}]
+    assert result["liturgical_context"]["date"] == "2026-12-13"
+
+
+@pytest.mark.asyncio
+async def test_thematic_comparison_does_not_unpin_an_explicit_reading_date(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "date": args["date"], "error": "upstream unavailable"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(
+                content="Prepara un'omelia per il 2026-12-13 e confronta il fariseo e il pubblicano"
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "thematic-fallback",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-03"},
+                    }
+                ],
+            ),
+        ],
+        "requested_dates": {"2026-12-13"},
+        "failed_readings": {("mass", "2026-12-13")},
+        "reading_lookups_started": True,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "2026-12-13"}]
+    assert result["requested_dates"] == {"2026-12-13"}
+
+
+@pytest.mark.asyncio
+async def test_single_explicit_date_stays_pinned_across_batched_reading_calls(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            if len(calls) == 1:
+                return {"status": "error", "date": args["date"], "error": "upstream unavailable"}
+            data = _full_reading_context("2026-12-13", "Vangelo richiesto")
+            return {"status": "success", "date": args["date"], "occasion": "mass", "data": data["liturgical_data"]}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per il 2026-12-13"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"id": "requested", "name": "get_liturgical_readings", "args": {"date": "2026-12-13"}},
+                    {"id": "fallback", "name": "get_liturgical_readings", "args": {"date": "2026-12-03"}},
+                ],
+            ),
+        ]
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [
+        {"date": "2026-12-13"},
+        {"date": "2026-12-13"},
+    ]
+    assert result["liturgical_context"]["date"] == "2026-12-13"
+    assert result["requested_dates"] == {"2026-12-13"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "user_text",
+    [
+        "Prepara un'omelia sulle letture selezionate e cita il discorso del 2026-12-13",
+        "Prepara un'omelia sulle letture selezionate e cita l'omelia del 13 dicembre",
+    ],
+)
+async def test_date_citation_does_not_block_selected_readings(monkeypatch, user_text):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    calls = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content=user_text),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "occasion": "mass",
+                            "liturgical_data": json.dumps(selected["liturgical_data"]),
+                        },
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert len(calls) == 1
+    assert result["messages"][0].content != "requested_readings_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_explicit_and_relative_reading_dates_form_a_comparison_without_a_compare_verb(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            data = _full_reading_context(args["date"], f"Vangelo {args['date']}")
+            return {"status": "success", "date": args["date"], "occasion": "mass", "data": data["liturgical_data"]}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Mostrami le letture del 2026-12-13 e della domenica precedente"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"id": "requested", "name": "get_liturgical_readings", "args": {"date": "2026-12-13"}},
+                    {"id": "previous", "name": "get_liturgical_readings", "args": {"date": "2026-12-06"}},
+                ],
+            ),
+        ]
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"date": "2026-12-13"}, {"date": "2026-12-06"}]
+    assert result["requested_dates"] == {"2026-12-13", "2026-12-06"}
+
+
+@pytest.mark.asyncio
+async def test_tomorrow_request_can_correct_a_date_inferred_from_an_earlier_lookup(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "date": args["date"], "error": "upstream unavailable"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per la Messa di domani"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"id": "corrected-tomorrow", "name": "get_liturgical_readings", "args": {"date": "domani"}}
+                ],
+            ),
+        ],
+        "requested_dates": {"2026-12-05"},
+        "failed_readings": {("mass", "2026-12-05")},
+        "reading_lookups_started": True,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"date": "2026-12-04"}]
+    assert result["requested_dates"] == {"2026-12-04"}
+    assert result["failed_readings"] == {("mass", "2026-12-05"), ("mass", "2026-12-04")}
+
+
+@pytest.mark.asyncio
+async def test_first_comparison_lookup_keeps_the_second_requested_date(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "date": args["date"], "error": "upstream unavailable"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Confronta le letture del 2026-12-06 con la domenica successiva"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read-next",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-13"},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "2026-12-13"}]
+    assert result["requested_dates"] == {"2026-12-06", "2026-12-13"}
+
+
+@pytest.mark.asyncio
+async def test_natural_date_does_not_trust_unverified_homily_readings(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    requested = _full_reading_context("2026-12-13", "Vangelo del 13 dicembre")
+    calls = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per domenica 13 dicembre"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "occasion": "mass",
+                            "liturgical_data": json.dumps(requested["liturgical_data"]),
+                        },
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert calls == []
+    assert "requested_readings_unavailable" in result["messages"][0].content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_mass_context", [False, True])
+async def test_ritual_homily_does_not_require_mass_date_context(monkeypatch, has_mass_context):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    calls = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per il matrimonio del 13 dicembre"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "occasion": "marriage",
+                            "liturgical_data": json.dumps(
+                                {"occasion": "marriage", "readings": [{"text": "lettura scelta"}]}
+                            ),
+                        },
+                    }
+                ],
+            ),
+        ]
+    }
+    if has_mass_context:
+        state["liturgical_context"] = _full_reading_context("2026-12-06", "Vangelo della domenica")
+
+    await graph.tools_node(state)
+
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_later_relative_reading_date_is_preserved_in_a_comparison(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "date": args["date"], "error": "upstream unavailable"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Confronta le letture del 2026-12-06 con la domenica successiva"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read-next",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-13"},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+        "requested_dates": {"2026-12-06"},
+        "reading_lookups_started": True,
+    }
+
+    await graph.tools_node(state)
+
+    assert calls == [{"occasion": "mass", "date": "2026-12-13"}]
+
+
+@pytest.mark.asyncio
+async def test_date_mentioned_as_a_citation_does_not_change_selected_readings(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    calls = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara l'omelia per queste letture e cita l'11 settembre"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "occasion": "mass",
+                            "liturgical_data": json.dumps(selected["liturgical_data"]),
+                        },
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    await graph.tools_node(state)
+
+    assert len(calls) == 1
+    assert json.loads(calls[0]["liturgical_data"]) == selected["liturgical_data"]
+
+
+@pytest.mark.asyncio
+async def test_explicit_celebration_today_updates_selected_readings(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    today = tools._today_iso()
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    current = _full_reading_context(today, "Vangelo della celebrazione odierna")
+
+    class Readings:
+        async def ainvoke(self, args):
+            return {
+                "status": "success",
+                "date": today,
+                "occasion": "mass",
+                "data": current["liturgical_data"],
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per la celebrazione odierna"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "oggi"},
+                    }
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert result["liturgical_context"]["date"] == today
+
+
+@pytest.mark.asyncio
+async def test_successful_ritual_reading_collection_does_not_block_homily(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from chat_orchestrator import graph
+
+    result = {
+        "output": {
+            "status": "success",
+            "source": "lectionary",
+            "occasion": "marriage",
+            "data": {"lectionary": [{"reference": "Tb 8,4-8", "text": "lettura scelta"}]},
+        }
+    }
+    generation_calls = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            generation_calls.append(args)
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara un'omelia per un matrimonio"),
+            AIMessage(
+                content="",
+                tool_calls=[{"id": "read", "name": "get_liturgical_readings", "args": {"occasion": "marriage"}}],
+            ),
+            ToolMessage(content=json.dumps(result), tool_call_id="read", name="get_liturgical_readings"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "occasion": "marriage",
+                            "liturgical_data": json.dumps(
+                                {
+                                    "occasion": "marriage",
+                                    "first_reading": {"reference": "Tb 8,4-8", "text": "lettura scelta"},
+                                    "psalm": {"reference": "Sal 128", "text": "salmo scelto"},
+                                    "gospel": {"reference": "Mt 19", "text": "vangelo scelto"},
+                                }
+                            ),
+                        },
+                    }
+                ],
+            ),
+        ]
+    }
+
+    await graph.tools_node(state)
+
+    assert len(generation_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_relative_and_explicit_reading_dates_reach_liturgy_unchanged(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    _freeze_today(monkeypatch)
+    selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
+    calls = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "error", "error": "upstream unavailable"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    state = {
+        "messages": [
+            HumanMessage(content="Confronta oggi con il 2026-12-13"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"id": "today", "name": "get_liturgical_readings", "args": {"occasion": "mass", "date": "oggi"}},
+                    {
+                        "id": "sunday",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "mass", "date": "2026-12-13"},
+                    },
+                ],
+            ),
+        ],
+        "liturgical_context": selected,
+    }
+
+    await graph.tools_node(state)
+
+    assert calls == [
+        {"occasion": "mass", "date": "oggi"},
+        {"occasion": "mass", "date": "2026-12-13"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_new_reading_selection_does_not_change_context_for_refining_existing_draft(monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from chat_orchestrator import graph
+
+    selected = _full_reading_context("2026-12-13", "Vangelo selezionato")
+    draft = _full_reading_context("2026-12-06", "Vangelo della bozza")
+    reading_calls = []
+    observed = []
+
+    class Readings:
+        async def ainvoke(self, args):
+            reading_calls.append(args)
+            return {
+                "status": "success",
+                "date": "2026-12-13",
+                "occasion": "mass",
+                "data": selected["liturgical_data"],
+            }
+
+    class Refinement:
+        async def ainvoke(self, args):
+            observed.append(args)
+            return {
+                "status": "success",
+                "data": {"homily": {"liturgical_date": "2026-12-06", "occasion": "mass"}},
+            }
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "get_liturgical_readings", Readings())
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "refine_homily", Refinement())
+    state = {
+        "messages": [
+            HumanMessage(content="Prepara per domenica 13 dicembre e rivedi la bozza precedente"),
+            ToolMessage(content="Sunday, December 13, 2026", tool_call_id="date", name="calculate_date"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "read",
+                        "name": "get_liturgical_readings",
+                        "args": {"occasion": "sunday", "date": "2026-12-13"},
+                    },
+                    {
+                        "id": "refine",
+                        "name": "refine_homily",
+                        "args": {
+                            "liturgical_data": json.dumps(selected["liturgical_data"]),
+                            "occasion": "mass",
+                            "existing_draft": "Omelia del 6 dicembre",
+                        },
+                    },
+                ],
+            ),
+        ],
+        "liturgical_context": draft,
+        "homily_context": draft,
+    }
+
+    result = await graph.tools_node(state)
+
+    assert reading_calls == [{"occasion": "sunday", "date": "2026-12-13"}]
+    assert json.loads(observed[0]["liturgical_data"]) == draft["liturgical_data"]
+    assert result["liturgical_context"]["date"] == "2026-12-13"
+    assert result["homily_context"]["date"] == "2026-12-06"

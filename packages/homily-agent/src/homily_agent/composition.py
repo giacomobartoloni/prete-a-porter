@@ -6,8 +6,10 @@ import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from openai import LengthFinishReasonError
 from pydantic import BaseModel, ConfigDict, Field
 
+from homily_agent.errors import HomilyOutputLimitError
 from homily_agent.state import GeneratedHomily, HomilySection
 
 logger = logging.getLogger(__name__)
@@ -219,6 +221,13 @@ async def compose(llm: Any, request: dict) -> tuple[GeneratedHomily, list[str]]:
             )
         try:
             response = await llm.ainvoke(messages)
+        except LengthFinishReasonError as error:
+            completion_tokens = getattr(getattr(error.completion, "usage", None), "completion_tokens", None)
+            if type(completion_tokens) is int and completion_tokens >= 0:
+                logger.warning("Homily model output limit reached after %d completion tokens", completion_tokens)
+            else:
+                logger.warning("Homily model output limit reached")
+            raise HomilyOutputLimitError() from None
         except Exception as error:
             logger.warning("Homily model request failed (%s)", type(error).__name__)
             raise RuntimeError("The homily model is unavailable. Please try again later.") from None

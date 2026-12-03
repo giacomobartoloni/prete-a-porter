@@ -255,3 +255,239 @@ def test_legacy_resume_keeps_latest_generation_audience_over_accidental_refine_d
     assert history.context_from_thread(thread)["preferences"]["target_audience"] == "youth"
     thread["steps"].append(step("Preparo l'omelia", "children"))
     assert history.context_from_thread(thread)["preferences"]["target_audience"] == "children"
+
+
+def _readings_result(day: str, gospel: str):
+    data = {
+        "date": day,
+        "occasion": "mass",
+        "metadata": {
+            "date": day,
+            "occasion": "mass",
+            "season": "Advent",
+            "color": "Purple",
+            "year_cycle": "B",
+            "sunday_or_weekday": "Sunday",
+        },
+        "first_reading": {"reference": "Is 40", "text": "prima lettura", "type": "First"},
+        "psalm": {"reference": "Sal 85", "text": "salmo", "type": "Psalm"},
+        "second_reading": {"reference": "2 Pt 3", "text": "seconda lettura", "type": "Second"},
+        "gospel": {"reference": "Mc 1", "text": gospel, "type": "Gospel"},
+    }
+    return {"status": "success", "source": "evangelizo.ws", "date": day, "occasion": "mass", "data": data}
+
+
+def test_successful_readings_result_becomes_model_visible_context():
+    context = history.context_from_readings_result(_readings_result("2026-12-06", "Giovanni prepara la via"))
+    messages = history.build_messages([], "Prepara un'omelia", context=context)
+
+    assert context["date"] == "2026-12-06"
+    assert context["liturgical_data"]["gospel"]["text"] == "Giovanni prepara la via"
+    assert len(messages) == 2
+    assert messages[0].role == "system"
+    assert "2026-12-06" in messages[0].content
+    assert "Mc 1" in messages[0].content
+    assert "Giovanni prepara la via" not in messages[0].content
+
+
+def test_thread_resume_keeps_current_selection_separate_from_last_draft():
+    import json
+
+    selected_result = _readings_result("2026-12-13", "Vangelo della selezione nuova")
+    draft_result = _readings_result("2026-12-06", "Vangelo legato alla bozza")
+    thread = {
+        "steps": [
+            {
+                "type": "tool",
+                "name": "Preparo l'omelia",
+                "createdAt": "2026-12-03T10:00:00Z",
+                "input": json.dumps(
+                    {
+                        "liturgical_data": json.dumps(draft_result["data"]),
+                        "occasion": "mass",
+                        "preferences": json.dumps({"target_audience": "children", "tone": "conversational"}),
+                    }
+                ),
+                "output": json.dumps(
+                    {
+                        "output": {
+                            "status": "success",
+                            "data": {"homily": {"liturgical_date": "2026-12-06", "occasion": "mass"}},
+                        }
+                    }
+                ),
+            },
+            {
+                "type": "tool",
+                "name": "Recupero le letture liturgiche",
+                "createdAt": "2026-12-03T10:01:00Z",
+                "output": json.dumps({"output": selected_result}),
+            },
+        ]
+    }
+
+    contexts = history.contexts_from_thread(thread)
+
+    assert contexts["liturgical"]["date"] == "2026-12-13"
+    assert contexts["liturgical"]["liturgical_data"]["gospel"]["text"] == "Vangelo della selezione nuova"
+    assert contexts["homily"]["date"] == "2026-12-06"
+    assert contexts["homily"]["liturgical_data"]["gospel"]["text"] == "Vangelo legato alla bozza"
+    assert contexts["homily"]["preferences"]["target_audience"] == "children"
+    messages = history.build_messages(
+        [], "Rivedi l'omelia", context=contexts["liturgical"], homily_context=contexts["homily"]
+    )
+    assert "2026-12-13" in messages[0].content
+    assert "2026-12-06" in messages[0].content
+    assert "Vangelo della selezione nuova" not in messages[0].content
+    assert "Vangelo legato alla bozza" not in messages[0].content
+
+
+def test_legacy_draft_metadata_does_not_override_a_later_readings_selection():
+    import json
+
+    selected = _readings_result("2026-12-13", "Vangelo della selezione nuova")
+    draft = _readings_result("2026-12-06", "Vangelo della bozza")
+    thread = {
+        "steps": [
+            {
+                "type": "tool",
+                "name": "Recupero le letture liturgiche",
+                "createdAt": "2026-12-03T10:01:00Z",
+                "output": json.dumps({"output": selected}),
+            },
+            {
+                "type": "assistant_message",
+                "createdAt": "2026-12-03T10:02:00Z",
+                "metadata": {
+                    "liturgical_context": {
+                        "date": "2026-12-06",
+                        "occasion": "mass",
+                        "liturgical_data": draft["data"],
+                    }
+                },
+            },
+        ]
+    }
+
+    contexts = history.contexts_from_thread(thread)
+
+    assert contexts["liturgical"]["date"] == "2026-12-13"
+    assert contexts["liturgical"]["liturgical_data"]["gospel"]["text"] == "Vangelo della selezione nuova"
+    assert contexts["homily"]["date"] == "2026-12-06"
+
+
+def test_explicit_empty_homily_metadata_does_not_turn_selected_readings_into_a_draft():
+    selected = _readings_result("2026-12-06", "Vangelo selezionato")
+    thread = {
+        "steps": [
+            {
+                "type": "assistant_message",
+                "metadata": {
+                    "liturgical_context": history.context_from_readings_result(selected),
+                    "homily_context": None,
+                },
+            }
+        ]
+    }
+
+    contexts = history.contexts_from_thread(thread)
+
+    assert contexts["liturgical"]["date"] == "2026-12-06"
+    assert contexts["homily"] is None
+
+
+def test_latest_turn_context_snapshot_overrides_later_tool_steps():
+    selected = history.context_from_readings_result(_readings_result("2026-12-06", "Vangelo selezionato"))
+    later_tool_result = _readings_result("2026-12-13", "Vangelo di un tool precedente")
+    thread = {
+        "steps": [
+            {"type": "user_message", "output": "Quali sono le letture?", "createdAt": "2026-12-03T10:00:00Z"},
+            {
+                "type": "assistant_message",
+                "output": "Sto preparando la risposta",
+                "createdAt": "2026-12-03T10:00:01Z",
+                "metadata": {"liturgical_context": selected, "homily_context": None},
+            },
+            {
+                "type": "tool",
+                "name": "Recupero le letture liturgiche",
+                "createdAt": "2026-12-03T10:00:02Z",
+                "output": later_tool_result,
+            },
+        ]
+    }
+
+    contexts = history.contexts_from_thread(thread)
+
+    assert contexts["liturgical"]["date"] == "2026-12-06"
+    assert contexts["liturgical"]["liturgical_data"]["gospel"]["text"] == "Vangelo selezionato"
+    assert contexts["homily"] is None
+
+
+def test_context_snapshot_is_applied_before_a_later_quota_refusal():
+    selected = history.context_from_readings_result(_readings_result("2026-12-06", "Vangelo selezionato"))
+    later_tool_result = _readings_result("2026-12-13", "Vangelo di un tool precedente")
+    thread = {
+        "steps": [
+            {"type": "user_message", "output": "Quali sono le letture?", "createdAt": "2026-12-03T10:00:00Z"},
+            {
+                "type": "assistant_message",
+                "output": "Ecco le letture",
+                "createdAt": "2026-12-03T10:00:01Z",
+                "metadata": {"liturgical_context": selected, "homily_context": None},
+            },
+            {
+                "type": "tool",
+                "name": "Recupero le letture liturgiche",
+                "createdAt": "2026-12-03T10:00:02Z",
+                "output": later_tool_result,
+            },
+            {"type": "user_message", "output": "Prepara un'omelia", "createdAt": "2026-12-03T10:01:00Z"},
+            {
+                "type": "assistant_message",
+                "output": "Quota esaurita",
+                "createdAt": "2026-12-03T10:01:01Z",
+                "metadata": {history.MODEL_CONTENT_METADATA_KEY: ""},
+            },
+        ]
+    }
+
+    contexts = history.contexts_from_thread(thread)
+
+    assert contexts["liturgical"]["date"] == "2026-12-06"
+
+
+def test_failed_reading_result_does_not_replace_valid_context():
+    import json
+
+    original = _readings_result("2026-12-06", "Vangelo valido")
+    thread = {
+        "steps": [
+            {
+                "type": "tool",
+                "name": "get_liturgical_readings",
+                "createdAt": "2026-12-03T10:00:00Z",
+                "output": json.dumps(original),
+            },
+            {
+                "type": "tool",
+                "name": "Recupero le letture liturgiche",
+                "createdAt": "2026-12-03T10:01:00Z",
+                "output": json.dumps({"status": "error", "date": "2026-12-03"}),
+            },
+        ]
+    }
+
+    contexts = history.contexts_from_thread(thread)
+
+    assert contexts["liturgical"]["date"] == "2026-12-06"
+
+
+def test_incomplete_or_mismatched_readings_do_not_become_context():
+    result = _readings_result("2026-12-06", "Vangelo valido")
+    del result["data"]["second_reading"]
+    assert history.context_from_readings_result(result) is None
+
+    result = _readings_result("2026-12-06", "Vangelo valido")
+    result["data"]["metadata"]["date"] = "2026-12-03"
+    assert history.context_from_readings_result(result) is None

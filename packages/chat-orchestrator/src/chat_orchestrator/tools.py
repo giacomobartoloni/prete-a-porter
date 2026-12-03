@@ -19,9 +19,10 @@ from langchain_core.tools import tool
 logger = logging.getLogger(__name__)
 
 
-def _parse_llm_json(text: str) -> dict:
+def _parse_llm_json(text: str, *, field_name: str) -> dict:
     """Parse JSON string from LLM, handling single quotes via ast.literal_eval."""
     if not text or not text.strip():
+        logger.warning("Missing LLM JSON for %s, returning empty dict", field_name)
         return {}
     text = text.strip()
     try:
@@ -35,8 +36,84 @@ def _parse_llm_json(text: str) -> dict:
             return result
     except (ValueError, SyntaxError, MemoryError):
         pass
-    logger.warning("Failed to parse LLM JSON, returning empty dict")
+    logger.warning("Failed to parse LLM JSON for %s, returning empty dict", field_name)
     return {}
+
+
+def _apply_spoken_duration(preferences: dict, *, source_text: str | None = None) -> dict:
+    """Use a clearly global word count or homily duration as the target length."""
+    updated = dict(preferences)
+    instructions = source_text if source_text is not None else updated.get("instructions")
+    if not isinstance(instructions, str):
+        return updated
+
+    explicit_words = _explicit_homily_word_count(instructions)
+    if explicit_words is not None:
+        if 50 <= explicit_words <= 3000:
+            updated["target_word_count"] = explicit_words
+        return updated
+
+    minutes = _explicit_homily_duration(instructions)
+    if minutes is not None:
+        target = round(minutes * 120)
+        if 50 <= target <= 3000:
+            updated["target_word_count"] = target
+    return updated
+
+
+def _has_explicit_homily_length(text: str) -> bool:
+    return _explicit_homily_word_count(text) is not None or _explicit_homily_duration(text) is not None
+
+
+_COUNT = r"(\d{1,3}(?:[.,]\d{3})|\d{1,4})"
+_WORD_UNIT = r"(?:parole|words)\b"
+
+
+def _word_count_value(value: str) -> int:
+    return int(re.sub(r"[.,]", "", value))
+
+
+def _explicit_homily_word_count(text: str) -> int | None:
+    """Find a total homily word count without reading counts for subparts."""
+    clauses = re.split(r"(?<!\d)[,;.!?]|[,;.!?](?!\d)", text)
+    for clause in clauses:
+        clause = clause.strip()
+        if re.search(r"\b(?:preghiera|prayer|introduzione|introduction|conclusione|conclusion|sezione|section|paragrafo|paragraph)\b", clause, re.IGNORECASE):
+            continue
+        patterns = (
+            rf"\b(?:massimo|al massimo|max(?:imum)?|non oltre|no more than)\s+(?:di\s*)?{_COUNT}\s*{_WORD_UNIT}",
+            rf"\b(?:{_COUNT})\s*{_WORD_UNIT}\s+(?:totali|in totale|total)\b",
+            rf"\b(?:omelia|homily)\b\s+(?:per\s+(?:i\s+|the\s+)?(?:bambini|children|kids|ragazzi|youth|adulti|adults)\s+)?(?:di|da|in|of)?\s*{_COUNT}\s*{_WORD_UNIT}",
+        )
+        for pattern in patterns:
+            match = re.search(pattern, clause, re.IGNORECASE)
+            if match:
+                return _word_count_value(match.group(1))
+
+    # A bare count is global when it follows a homily duration as its own clause.
+    for previous, clause in zip(clauses, clauses[1:]):
+        if not _HOMILY_DURATION_RE.search(previous):
+            continue
+        match = re.fullmatch(rf"\s*{_COUNT}\s*{_WORD_UNIT}\s*", clause, re.IGNORECASE)
+        if match:
+            return _word_count_value(match.group(1))
+    return None
+
+
+_HOMILY_DURATION_RE = re.compile(
+    r"\b(?:omelia|homily)\b\s+(?:per\s+(?:i\s+|the\s+)?(?:bambini|children|kids|ragazzi|youth|adulti|adults)\s+)?(?:di|da|of)?\s*(\d+(?:[.,]\d+)?)\s*(?:minuto|minuti|minute|minutes|min)\b"
+    r"|\b(\d+(?:[.,]\d+)?)\s*-?\s*(?:minuto|minuti|minute|minutes|min)\s+(?:per\s+(?:i\s+|the\s+)?(?:bambini|children|kids|ragazzi|youth|adulti|adults)\s+)?(?:omelia|homily)\b",
+    re.IGNORECASE,
+)
+
+
+def _explicit_homily_duration(text: str) -> float | None:
+    """Parse only durations attached directly to an omelia/homily request."""
+    match = _HOMILY_DURATION_RE.search(text)
+    if not match:
+        return None
+    raw = next(group for group in match.groups() if group is not None)
+    return float(raw.replace(",", "."))
 
 
 _READING_KEYS = [("first_reading", "First"), ("psalm", "Psalm"), ("second_reading", "Second"), ("gospel", "Gospel")]
@@ -714,9 +791,14 @@ async def request_homily_generation(
         mapped["metadata"]["occasion"] = occasion
     mapped = await _with_full_reading_texts(mapped, occasion)
     if not _required_readings_complete(mapped, occasion):
+        missing_readings = [
+            key for key in _required_reading_keys(mapped, occasion)
+            if not _reading_fields_complete(mapped.get(key))
+        ]
         logger.error(
-            "Incomplete liturgical data for homily generation: keys=%s",
+            "Incomplete liturgical data for homily generation: keys=%s missing_readings=%s",
             sorted(mapped.keys()),
+            missing_readings,
         )
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
 
@@ -819,8 +901,12 @@ async def generate_homily(
         Dictionary with generated homily
     """
     try:
-        lit_data = _parse_llm_json(liturgical_data)
-        prefs = _parse_llm_json(preferences) if preferences else {}
+        lit_data = _parse_llm_json(liturgical_data, field_name="generate_homily.liturgical_data")
+        prefs = (
+            _parse_llm_json(preferences, field_name="generate_homily.preferences")
+            if preferences
+            else {}
+        )
 
         result = await request_homily_generation(lit_data, occasion, prefs)
         return result
@@ -856,8 +942,16 @@ async def refine_homily(
         Dictionary with refined homily
     """
     try:
-        lit_data = _parse_llm_json(liturgical_data) if liturgical_data else {}
-        prefs = _parse_llm_json(preferences) if preferences else {}
+        lit_data = (
+            _parse_llm_json(liturgical_data, field_name="refine_homily.liturgical_data")
+            if liturgical_data
+            else {}
+        )
+        prefs = (
+            _parse_llm_json(preferences, field_name="refine_homily.preferences")
+            if preferences
+            else {}
+        )
 
         if preference_changes:
             from .context import STABLE_OPTIONS, json_object

@@ -1,0 +1,120 @@
+"""Clear homily length requests become bounded word targets."""
+
+import json
+
+import pytest
+
+from chat_orchestrator import tools
+
+
+@pytest.mark.parametrize(
+    "instructions,expected",
+    [
+        ("Un'omelia per bambini di 15 minuti", 1800),
+        ("A 12 minute homily for children", 1440),
+        ("Omelia di 15 minuti, massimo 1.400 parole", 1400),
+        ("Omelia per bambini di 15 minuti, massimo 1.400 parole", 1400),
+        ("Omelia di 15 minuti, 900 words", 900),
+        ("Concludi con una preghiera di 100 parole", 1100),
+        ("Omelia di 15 minuti, concludi con una preghiera di massimo 100 parole", 1800),
+        ("Omelia con una pausa di 2 minuti", 1100),
+        ("Scrivi un'omelia di 7,5 minuti", 900),
+    ],
+)
+def test_duration_or_explicit_global_word_count_sets_target(instructions, expected):
+    result = tools._apply_spoken_duration(
+        {"target_word_count": 1100, "instructions": instructions, "target_audience": "children"}
+    )
+
+    assert result["target_word_count"] == expected
+    assert result["target_audience"] == "children"
+
+
+def test_length_is_unchanged_without_a_clear_global_constraint():
+    result = tools._apply_spoken_duration({"length": "medium", "instructions": "Parla della speranza"})
+
+    assert "target_word_count" not in result
+
+
+@pytest.mark.asyncio
+async def test_current_user_duration_overrides_model_instructions(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    observed = []
+
+    class Generation:
+        async def ainvoke(self, args):
+            observed.append(json.loads(args["preferences"]))
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "generate_homily", Generation())
+    state = {
+        "messages": [
+            HumanMessage(content="Un'omelia per bambini di 15 minuti con un palloncino"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "generate",
+                        "name": "generate_homily",
+                        "args": {
+                            "liturgical_data": "{}",
+                            "occasion": "mass",
+                            "preferences": json.dumps(
+                                {"target_word_count": 1100, "instructions": "Omelia per bambini di 12 minuti"}
+                            ),
+                        },
+                    }
+                ],
+            ),
+        ]
+    }
+
+    await graph.tools_node(state)
+
+    assert observed[0]["target_word_count"] == 1800
+    assert observed[0]["instructions"] == "Omelia per bambini di 12 minuti"
+
+
+@pytest.mark.asyncio
+async def test_refinement_subpart_word_count_does_not_replace_existing_homily_target(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from chat_orchestrator import graph
+
+    observed = []
+
+    class Refinement:
+        async def ainvoke(self, args):
+            observed.append(json.loads(args["preferences"]))
+            return {"status": "success"}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "refine_homily", Refinement())
+    state = {
+        "messages": [
+            HumanMessage(content="Chiudi con una preghiera di 100 parole"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "refine",
+                        "name": "refine_homily",
+                        "args": {
+                            "liturgical_data": "{}",
+                            "occasion": "mass",
+                            "existing_draft": "Bozza precedente",
+                            "preferences": json.dumps(
+                                {"target_word_count": 1100, "instructions": "Omelia per bambini di 12 minuti"}
+                            ),
+                        },
+                    }
+                ],
+            ),
+        ]
+    }
+
+    await graph.tools_node(state)
+
+    assert observed[0]["target_word_count"] == 1100

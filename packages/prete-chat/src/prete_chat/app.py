@@ -11,7 +11,7 @@ import uuid
 
 import chainlit as cl
 from chat_orchestrator.application import is_visible_token
-from chat_orchestrator.context import effective_preferences
+from chat_orchestrator.context import parse_liturgical_context
 from chat_orchestrator.utils.logging import configure_logging, get_logger, set_correlation_id
 
 from prete_chat import actions, auth, config, data_layer, errors, history, labels, preferences, presentation, runner
@@ -94,7 +94,7 @@ def _record_turns(turns: list[dict[str, str]], user_text: str, assistant_parts: 
 
 async def _show_settings() -> None:
     """Show the effective profile without turning defaults into user choices."""
-    context = cl.user_session.get("liturgical_context") or {}
+    context = cl.user_session.get("homily_context") or cl.user_session.get("liturgical_context") or {}
     displayed = {
         **preferences.INITIAL_VALUES,
         **context.get("preferences", {}),
@@ -114,6 +114,7 @@ async def on_chat_start() -> None:
     """
     cl.user_session.set("history", [])
     cl.user_session.set("liturgical_context", None)
+    cl.user_session.set("homily_context", None)
     cl.user_session.set("homily_preferences", {})
     await _show_settings()
     logger.info("chat started", user_id=_user_id(), thread_id=cl.context.session.thread_id)
@@ -143,7 +144,9 @@ async def on_chat_resume(thread: dict) -> None:
     context for the next model invocation is rebuilt here.
     """
     turns = history.from_thread(thread)
-    cl.user_session.set("liturgical_context", history.context_from_thread(thread))
+    contexts = history.contexts_from_thread(thread)
+    cl.user_session.set("liturgical_context", contexts["liturgical"])
+    cl.user_session.set("homily_context", contexts["homily"])
     cl.user_session.set("history", turns)
     stored = (thread.get("metadata") or {}).get("homily_preferences") or {}
     cl.user_session.set("homily_preferences", preferences.selected_values(stored))
@@ -186,18 +189,33 @@ async def _answer_turn(user_text: str, user_message: cl.Message | None = None) -
 
     turns: list[dict[str, str]] = cl.user_session.get("history") or []
     context = cl.user_session.get("liturgical_context")
-    messages = history.build_messages(turns, user_text, context=context)
+    homily_context = cl.user_session.get("homily_context")
+    messages = history.build_messages(turns, user_text, context=context, homily_context=homily_context)
     view = presentation.TurnPresentation()
     await view.start()
 
     overrides_at_start = preferences.selected_values(cl.user_session.get("homily_preferences"))
 
+    def remember_graph_state(state: dict) -> None:
+        if "liturgical_context" in state:
+            cl.user_session.set("liturgical_context", parse_liturgical_context(state.get("liturgical_context")))
+        if "homily_context" in state:
+            cl.user_session.set("homily_context", parse_liturgical_context(state.get("homily_context")))
+
+    def turn_context_metadata() -> dict[str, dict | None]:
+        selected = cl.user_session.get("liturgical_context")
+        draft = cl.user_session.get("homily_context")
+        return {
+            "liturgical_context": selected if history.valid_context(selected) else None,
+            "homily_context": draft if history.valid_context(draft) else None,
+        }
+
     async def remember_result(name: str, result: object, inputs: object) -> None:
         if name not in {"generate_homily", "refine_homily"}:
             return
-        candidate = history.context_from_result(result, preferences=effective_preferences(inputs))
+        candidate = history.context_from_homily_result(result, inputs)
         if candidate is not None:
-            cl.user_session.set("liturgical_context", candidate)
+            cl.user_session.set("homily_context", candidate)
             # A newer explicit textual change supersedes an older UI override.
             overrides = preferences.selected_values(cl.user_session.get("homily_preferences"))
             profile = candidate.get("preferences", {})
@@ -222,7 +240,9 @@ async def _answer_turn(user_text: str, user_message: cl.Message | None = None) -
             session_id=thread_id,
             config={"callbacks": [handler]},
             liturgical_context=context,
+            homily_context=homily_context,
             preferences=conversation_preferences,
+            on_state_update=remember_graph_state,
         ):
             if is_visible_token(chunk, metadata):
                 await view.stream_token(chunk.content)
@@ -232,7 +252,7 @@ async def _answer_turn(user_text: str, user_message: cl.Message | None = None) -
         # The user pressed Stop: keep what was streamed, mark it, re-raise so
         # Chainlit's own task handling sees the cancellation (socket.py).
         outcome = "cancelled"
-        await view.finish(notice=errors.CANCELLED_MESSAGE_IT)
+        await view.finish(notice=errors.CANCELLED_MESSAGE_IT, metadata=turn_context_metadata())
         _record_turns(turns, user_text, text_parts)
         _log_turn(
             user_id=user_id,
@@ -251,12 +271,11 @@ async def _answer_turn(user_text: str, user_message: cl.Message | None = None) -
             logger.error("chat turn failed", request_id=request_id, exc_info=True)
         notice = errors.user_message_for(error)
 
-    await view.finish(notice=notice, actions=actions.refinement_actions() if outcome == "completed" else None)
-    if view.answer is not None:
-        current_context = cl.user_session.get("liturgical_context")
-        if history.valid_context(current_context):
-            view.answer.metadata["liturgical_context"] = current_context
-            await view.answer.update()
+    await view.finish(
+        notice=notice,
+        actions=actions.refinement_actions() if outcome == "completed" else None,
+        metadata=turn_context_metadata(),
+    )
     _record_turns(turns, user_text, text_parts)
     _log_turn(
         user_id=user_id,
