@@ -203,6 +203,21 @@ A2A protocol, and guides the homily preparation workflow.
 - **State**: stateless per request — the caller owns conversation history; no checkpointer
 - **Pattern**: ReAct (Reasoning + Acting)
 
+### Deterministic Mass readings presentation
+
+For standalone, single-date full Mass readings, the supervisor may request
+`get_liturgical_readings(presentation="full_it" | "full_en")`. The graph
+routes one eligible completed tool call to a terminal Python Markdown renderer
+instead of a second authoring model call. The formatter uses the current validated
+result (including source title when available), preserves references and complete
+texts, and never derives a celebration title from the civil date. The same final
+AIMessage reaches buffered and streamed adapters. Retrieval failures produce a
+bounded localized notice. Mixed or multi-date work, ritual lectionaries,
+commentary, summaries and homily operations stay on the ordinary ReAct path.
+Intent and date selection remain model-mediated; this does not add alternative
+celebration support or guarantee the absence of provider-generated pre-tool
+preambles in the existing token stream. No specialist contract change.
+
 ### API Endpoints
 
 | Method | Path | Auth | Description |

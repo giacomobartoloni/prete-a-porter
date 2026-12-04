@@ -10,6 +10,7 @@ from datetime import date, datetime
 from typing import Literal
 
 from langchain_core.messages import (
+    AIMessage,
     SystemMessage,
     ToolMessage,
 )
@@ -37,6 +38,7 @@ from .exceptions import (
     ToolExecutionException,
     ToolNotFoundException,
 )
+from .readings_presentation import RENDER_NODE, direct_presentation, format_readings
 from .state import ChatState
 from .tools import (
     _apply_spoken_duration,
@@ -599,6 +601,21 @@ def should_continue(state: ChatState) -> Literal["tools", "end"]:
     return "tools" if state["next_action"] == "continue" else "end"
 
 
+def route_after_tools(state: ChatState) -> str:
+    """Use the explicit terminal presentation mode, or continue the ReAct loop."""
+    mode = direct_presentation(state["messages"], state.get("requested_dates") or set())
+    return RENDER_NODE if mode else "agent"
+
+
+def render_readings_node(state: ChatState) -> dict:
+    """Finish with deterministic prose from the current validated tool result."""
+    mode = direct_presentation(state["messages"], state.get("requested_dates") or set())
+    if mode is None:
+        raise ValueError("No eligible direct reading presentation")
+    return {"messages": [AIMessage(content=format_readings(state["messages"][-1].content, mode))],
+            "next_action": "end"}
+
+
 async def create_graph() -> object:
     """Build and compile the chat orchestrator graph without a checkpointer.
 
@@ -610,7 +627,9 @@ async def create_graph() -> object:
     workflow.add_node("tools", tools_node)
     workflow.set_entry_point("agent")
     workflow.add_conditional_edges("agent", should_continue, {"tools": "tools", "end": END})
-    workflow.add_edge("tools", "agent")
+    workflow.add_node(RENDER_NODE, render_readings_node)
+    workflow.add_conditional_edges("tools", route_after_tools, {"agent": "agent", RENDER_NODE: RENDER_NODE})
+    workflow.add_edge(RENDER_NODE, END)
 
     return workflow.compile()
 
