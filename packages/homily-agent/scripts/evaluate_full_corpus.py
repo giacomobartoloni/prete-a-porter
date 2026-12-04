@@ -1,0 +1,230 @@
+"""Uniform, isolated full-corpus exact-cosine ablation (no serving activation)."""
+
+import argparse
+import hashlib
+import json
+import platform
+import subprocess
+import time
+from importlib.metadata import version
+from pathlib import Path
+
+import chromadb
+import numpy as np
+from chromadb.config import Settings
+from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
+from tokenizers import Tokenizer
+
+from evaluate_retrieval import digest, inventory, load_cases, prepared_model
+from homily_agent.rag.bible_parser import BibleParser, Chunker
+from homily_agent.rag.evaluation import evaluate, evidence_units, summarize, targets_for
+from homily_agent.rag.local_encoder import LocalEncoder
+from homily_agent.rag.parent_child import (
+    CanonicalChunk, Child, build_bible, build_catechism, embedding_text, expand, pack_context,
+)
+
+GRANITE = "ibm-granite/granite-embedding-97m-multilingual-r2"
+
+
+def normalized(rows, count):
+    """Reject invalid or incompatible vectors before exact scoring."""
+    matrix = np.asarray(rows, dtype=np.float32)
+    if matrix.shape != (count, 384) or not np.isfinite(matrix).all():
+        raise ValueError("Invalid vector batch")
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    if not np.isfinite(norms).all() or (norms == 0).any():
+        raise ValueError("Invalid vector norms")
+    return matrix / norms
+
+
+def read_corpus(collection):
+    """Read the exact existing candidate universe and stored vectors."""
+    chunks, vectors = [], []
+    count = collection.count()
+    for offset in range(0, count, 256):
+        page = collection.get(limit=256, offset=offset, include=["documents", "metadatas", "embeddings"])
+        for identifier, body, metadata, vector in zip(
+            page["ids"], page["documents"], page["metadatas"], page["embeddings"], strict=True
+        ):
+            if metadata.get("source") not in {"Bible", "CCC"} or not evidence_units(metadata):
+                raise ValueError("Expected the existing Bible and CCC corpus only")
+            chunks.append(CanonicalChunk(identifier, body, metadata))
+            vectors.append(vector)
+    if len(chunks) != count or len({chunk.chunk_id for chunk in chunks}) != count:
+        raise ValueError("Incomplete or duplicate corpus")
+    return chunks, normalized(vectors, count)
+
+
+def verify_legacy_bible(verses, stored):
+    """Do not compare a different local source edition with the baseline."""
+    keys = ("source", "book", "abbreviation", "chapter", "verse_start", "verse_end")
+
+    def signature(body, metadata):
+        return body, tuple(metadata.get(key) for key in keys)
+
+    legacy = Chunker().chunk_verses(verses)
+    expected = {chunk.id: signature(chunk.text, chunk.metadata) for chunk in legacy}
+    actual = {chunk.chunk_id: signature(chunk.content, chunk.metadata) for chunk in stored if chunk.metadata["source"] == "Bible"}
+    if len(expected) != len(legacy) or not expected or expected != actual:
+        raise ValueError("Parsed Bible does not exactly reproduce stored legacy chunks")
+
+
+def encode_children(children, encode, enriched, batch):
+    """Encode all children in batches; retain only the matrix in memory."""
+    started = time.perf_counter()
+    parts = []
+    for offset in range(0, len(children), batch):
+        texts = [embedding_text(child.chunk, enriched) for child in children[offset:offset + batch]]
+        parts.append(normalized(encode(texts), len(texts)))
+    return np.concatenate(parts), time.perf_counter() - started
+
+
+def run_profile(children, parents, matrix, encode_query, cases, capture_only):
+    """Replay exact ranked children and measure actual packed evidence."""
+    queries = {}
+    for case in cases:
+        started = time.perf_counter()
+        query = normalized([encode_query(case["query"])], 1)[0]
+        scores = matrix @ query
+        ordered = sorted(range(len(children)), key=lambda index: (-float(scores[index]), children[index].chunk.chunk_id))
+        ranked = [children[index] for index in ordered[:10]]
+        row = {"seconds": time.perf_counter() - started, "cutoffs": {}}
+        for cutoff in (5, 10):
+            candidates = ranked[:cutoff]
+            expanded = expand(candidates, parents)
+            supplied, skipped, chars = pack_context(expanded)
+            evidence = [{"id": chunk.chunk_id, "metadata": chunk.metadata} for chunk in supplied]
+            result = {
+                "children": [
+                    {"id": child.chunk.chunk_id, "score": float(scores[index]), "parent_ids": child.parent_ids}
+                    for child, index in zip(candidates, ordered[:cutoff], strict=True)
+                ],
+                "supplied": evidence,
+                "skipped": skipped,
+                "serialized_chars": chars,
+                "expanded_count": len(expanded),
+            }
+            if not capture_only:
+                # The cutoff is candidate depth; all supplied parents may result
+                # from those children, including more than K distinct parents.
+                result["metrics"] = evaluate(evidence, case, cutoff=max(1, len(evidence)), retrieved_k=max(1, len(evidence)))
+            row["cutoffs"][str(cutoff)] = result
+        queries[case["id"]] = row
+    summaries = {
+        str(cutoff): summarize(row["cutoffs"][str(cutoff)]["metrics"] for row in queries.values())
+        for cutoff in (5, 10)
+    } if not capture_only else {}
+    return {"queries": queries, "summaries": summaries, "children": len(children), "parents": len(parents)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--corpus-dir", type=Path, required=True)
+    parser.add_argument("--bible-dir", type=Path, required=True)
+    parser.add_argument("--granite-dir", type=Path, required=True)
+    parser.add_argument("--profile", type=Path, required=True)
+    parser.add_argument("--dataset", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--capture-only", action="store_true")
+    parser.add_argument("--child-tokens", type=int, choices=(128, 256), default=128)
+    parser.add_argument("--batch-size", type=int, default=16)
+    args = parser.parse_args()
+    if args.output.exists() or not (args.corpus_dir / "chroma.sqlite3").is_file() or not 1 <= args.batch_size <= 64:
+        parser.error("Require a fresh output, existing corpus and batch size 1..64")
+    cases = load_cases(args.dataset, args.capture_only)
+    profile = json.loads(args.profile.read_text(encoding="utf-8"))
+    if (
+        profile.get("model") != GRANITE
+        or profile.get("revision") != "c61e626a6255c490879d0af885078b61929d51f6"
+        or profile.get("artifacts", {}).get(profile.get("onnx_file")) != "68e592b160673d30250824c1116bc6ab33f70efb22b97c9e1d7ce1e69c1c9d70"
+    ):
+        raise ValueError("Require the previously tested Granite FP32 revision/artifact")
+    minilm_artifacts = prepared_model()
+    client = chromadb.PersistentClient(path=str(args.corpus_dir), settings=Settings(anonymized_telemetry=False))
+    collection = client.get_collection("corpus", embedding_function=None)
+    if (collection.metadata or {}).get("hnsw:space") != "cosine":
+        raise ValueError("Expected a cosine collection")
+    corpus, units = inventory(collection)
+    if not args.capture_only and any(not targets_for(case) <= units for case in cases):
+        raise ValueError("A reviewed target is missing from the corpus")
+    stored, legacy_vectors = read_corpus(collection)
+    if len(stored) < 10:
+        raise ValueError("Corpus too small for top-10 comparison")
+    verses = BibleParser(str(args.bible_dir)).parse_all()
+    verify_legacy_bible(verses, stored)
+
+    mini = ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"])
+    granite = LocalEncoder(args.granite_dir, profile)
+    mini_tokenizer = Tokenizer.from_file(str(mini.DOWNLOAD_PATH / mini.EXTRACTED_FOLDER_NAME / "tokenizer.json"))
+    mini_tokenizer.no_truncation()
+    mini_tokenizer.no_padding()
+
+    def lengths(chunk):
+        text = embedding_text(chunk, True)
+        return len(mini_tokenizer.encode(text).ids), len(granite.tokenizer(text, truncation=False)["input_ids"])
+
+    def count_tokens(chunk):
+        return max(lengths(chunk))
+
+    bible_children, bible_parents = build_bible(verses, count_tokens, child_tokens=args.child_tokens)
+    ccc_children, ccc_parents = build_catechism(
+        (chunk for chunk in stored if chunk.metadata["source"] == "CCC"),
+        count_tokens, child_tokens=args.child_tokens,
+    )
+    children = bible_children + ccc_children
+    parents = bible_parents | ccc_parents
+    sizes = [lengths(child.chunk) for child in children]
+    if any(m > 256 or g > granite.max_length for m, g in sizes):
+        raise ValueError("An intact child exceeds an encoder limit; inspect source before changing policy")
+    actual_units = set().union(*(evidence_units(parent.metadata) for parent in parents.values()))
+    if actual_units != units:
+        raise ValueError("Parent canonical coverage differs from legacy metadata")
+    legacy = [Child(chunk, (chunk.chunk_id,)) for chunk in stored]
+    legacy_parents = {chunk.chunk_id: chunk for chunk in stored}
+    mini(["warmup"])
+    granite.encode_query("warmup")
+    profiles = {
+        "A_legacy_exact": run_profile(legacy, legacy_parents, legacy_vectors, lambda query: mini([query])[0], cases, args.capture_only)
+    }
+    for name, encode, encode_query, enriched in (
+        ("B_minilm_children", mini, lambda query: mini([query])[0], False),
+        ("C_granite_children", granite.encode_passages, granite.encode_query, False),
+        ("D_granite_enriched", granite.encode_passages, granite.encode_query, True),
+    ):
+        matrix, seconds = encode_children(children, encode, enriched, args.batch_size)
+        profiles[name] = run_profile(children, parents, matrix, encode_query, cases, args.capture_only)
+        profiles[name]["passage_encoding_seconds"] = seconds
+        del matrix
+    if inventory(collection)[0] != corpus or prepared_model() != minilm_artifacts:
+        raise RuntimeError("Legacy corpus or artifacts changed during evaluation")
+    report = {
+        "schema": 1, "kind": "uniform_exact_cosine", "capture_only": args.capture_only,
+        "corpus": corpus, "dataset_sha256": hashlib.sha256(args.dataset.read_bytes()).hexdigest(),
+        "child_layout_sha256": digest([(child.chunk.chunk_id, child.parent_ids, digest(child.chunk.content)) for child in children]),
+        "child_tokens": args.child_tokens, "parent_verses": 8, "overlap_verses": 2,
+        "oversized_children": sum(max(size) > args.child_tokens for size in sizes),
+        "max_minilm_tokens": max(size[0] for size in sizes),
+        "max_granite_tokens": max(size[1] for size in sizes),
+        "granite_profile": profile, "minilm_artifacts": minilm_artifacts,
+        "machine": platform.machine(), "python": platform.python_version(),
+        "versions": {name: version(name) for name in ("chromadb", "numpy", "onnxruntime", "transformers", "tokenizers")},
+        "git_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "git_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()),
+        "batch_size": args.batch_size,
+        "profiles": profiles,
+        "notes": [
+            "Unthresholded exact cosine, not runtime ANN or a serving-model decision.",
+            "All B/C/D use identical child boundaries, sized conservatively with both enriched tokenizers.",
+            "Complete parents packed under existing limits; canonical metadata coverage is nominal.",
+            "One warm query per case; source review, official encoder parity and target Linux qualification still required.",
+        ],
+    }
+    with args.output.open("x", encoding="utf-8") as stream:
+        json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write("\n")
+    print(f"Report: {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -33,3 +33,39 @@ both ends. This is not an atomic snapshot.
 
 Full-corpus alternative profiles, independently adjudicated graded relevance,
 threshold calibration and Linux resource qualification remain separate gates.
+
+
+## Uniform full-corpus ablation (experimental)
+
+The candidate-only script reuses the unchanged local CPU encoder from draft
+PR #14 (blob `a93485384a684acd778f917ae4be3771aa13ce25`); the PostgreSQL
+schema/runtime is not copied. Use a separate prepared local environment with
+the locked Homily Agent dependencies, parser dependencies, ONNX Runtime and
+compatible Transformers/tokenizers. No production dependency or model download
+is introduced. The checked-in profile records the exact six artifact hashes
+observed in the owner FP32 experiment; materialize those files into an isolated
+directory (no symlinks or extra files). The encoder refuses a mismatched
+manifest. Official encoder parity and dependency resolution still need review.
+
+```sh
+python scripts/evaluate_full_corpus.py \
+  --corpus-dir data/chroma_db \
+  --bible-dir ../../support/bibbia2008/bcei2008 \
+  --granite-dir /path/to/prepared-granite \
+  --profile scripts/granite_fp32_profile.json \
+  --dataset scripts/retrieval_pilot.json \
+  --capture-only --output /tmp/rag-full-ablation.json
+```
+
+All Bible text must reproduce the existing stored legacy chunks exactly; CCC
+parents come from the same existing collection. B/C/D share the same child
+boundaries, conservative token count including canonical metadata and both
+tokenizers, two-verse overlap, fixed-eight-verse parent groups split at gaps
+and chapter boundaries. Long CCC paragraphs have multiple search children.
+An oversized single verse is retained but encoding refuses any child above
+an actual model limit. Parents are expanded in child rank order, deduplicated
+and packed whole within the current context budget. No new index is written;
+exact matrices are held in memory. Scores are not thresholded and are not
+comparable as confidence across models. A graded held-out dataset and the
+owner's actual full run remain required. Do not activate a serving profile
+or change database storage from this experiment.
