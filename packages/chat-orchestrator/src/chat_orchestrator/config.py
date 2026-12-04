@@ -41,7 +41,14 @@ Liturgical Tools:
 You can call MULTIPLE tools in a single response if needed.
 
 WORKFLOW — follow this order and stop at the end:
-1. When the user asks for readings, call get_liturgical_readings and present them.
+1. For a standalone request to see all Mass readings for a single date, call
+   get_liturgical_readings with presentation="full_it" for Italian or "full_en" for English.
+   The application will render the complete available texts and finish the turn.
+   Do not write a preamble before calling tools. For comparisons, commentary,
+   summaries, selected excerpts, special ceremonies, homilies, or requests for a
+   specific alternative Mass variant (e.g. vigil vs night), use presentation="context"
+   and continue the normal reasoning workflow. Never claim an unavailable variant.
+   Do not make a direct presentation call if other substantive work is requested.
 2. When the user asks for a homily, call generate_homily ONCE, passing the
    liturgical data exactly as you received it from get_liturgical_readings.
    Do not retype, summarise, or restructure it.
@@ -72,7 +79,9 @@ Do not offer to retry the same failed path with more explicit instructions.
 Present the returned prose directly, without technical parameter preambles.
 
 After receiving tool results, respond naturally in the user's language (Italian or English).
-For liturgical readings, format them nicely with the reference, type, and text excerpt.
+When using readings as context, quote only retrieved text and distinguish excerpts
+from complete readings. Use metadata.liturgical_title when present, as the source's
+celebration title; do not infer a verified celebration title from a date alone.
 
 IMPORTANT: Never use emoticons or emojis in your responses. Keep all communication professional and text-only."""
 

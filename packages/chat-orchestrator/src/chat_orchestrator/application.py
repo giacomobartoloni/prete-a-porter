@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from .api.schemas import ChatMessage
 from .config import get_chat_timeout_seconds
 from .graph import get_graph
+from .readings_presentation import RENDER_NODE
 
 NO_RESPONSE: str = "No response"
 RECURSION_LIMIT: int = 15
@@ -142,7 +143,8 @@ def extract_reply_text(result: dict[str, Any]) -> str:
 def is_visible_token(chunk: object, metadata: dict[str, Any] | None) -> bool:
     """Decide whether a streamed chunk belongs in the user-visible answer.
 
-    Two conditions, both verified against the installed LangGraph:
+    The deterministic reading renderer emits a single complete AIMessage.
+    For the ordinary agent path, two conditions apply:
 
     1. The ``agent`` node binds tools, so a tool-calling turn streams chunks
        with ``tool_call_chunks`` populated and empty content. Emitting those
@@ -155,6 +157,10 @@ def is_visible_token(chunk: object, metadata: dict[str, Any] | None) -> bool:
        is convention rather than contract, so the type filter removes the
        dependency at no cost.
     """
+    if metadata and metadata.get("langgraph_node") == RENDER_NODE:
+        # The deterministic terminal node emits one complete AIMessage, not deltas.
+        return (isinstance(chunk, AIMessage) and not isinstance(chunk, AIMessageChunk)
+                and isinstance(chunk.content, str) and bool(chunk.content) and not chunk.tool_calls)
     if not isinstance(chunk, AIMessageChunk):
         return False
     if not metadata or metadata.get("langgraph_node") != AGENT_NODE:

@@ -13,7 +13,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Literal
 from langchain_core.tools import tool
 
 logger = logging.getLogger(__name__)
@@ -774,7 +774,11 @@ async def get_lectionary_options(occasion: str) -> Dict[str, Any]:
 # ========== SYNCHRONOUS WRAPPERS FOR LANGCHAIN TOOLS ==========
 
 @tool
-async def get_liturgical_readings(occasion: str, date: Optional[str] = None) -> Dict[str, Any]:
+async def get_liturgical_readings(
+    occasion: str,
+    date: Optional[str] = None,
+    presentation: Literal["context", "full_it", "full_en"] = "context",
+) -> Dict[str, Any]:
     """Request liturgical readings for Sunday Mass or special occasions.
     
     Args:
@@ -784,7 +788,12 @@ async def get_liturgical_readings(occasion: str, date: Optional[str] = None) -> 
             - "baptism" for baptism ceremony  
             - "funeral" for funeral service
         date: Optional date in YYYY-MM-DD format. If not provided, uses current date.
-        
+        presentation: Use full_it or full_en ONLY for a standalone request for the
+            complete available Mass readings for one date, without explanation,
+            comparison, selection of an alternative celebration, or a homily.
+            Use context for all other requests. This is a local graph routing hint;
+            it does not change the specialist request.
+
     Returns:
         Dictionary with readings data including first_reading, psalm, second_reading, gospel.
     """
