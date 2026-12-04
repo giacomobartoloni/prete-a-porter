@@ -18,6 +18,7 @@ services:
     environment:
       - A2A_LITURGY_URL=http://liturgy-agent:8001
       - A2A_HOMILY_URL=http://homily-agent:8002
+      - HOMILY_REQUEST_TIMEOUT_SECONDS=${HOMILY_REQUEST_TIMEOUT_SECONDS:-110}
       - WS_JWT_SECRET=${WS_JWT_SECRET}
       - ORCHESTRATOR_API_KEY=${ORCHESTRATOR_API_KEY}
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
@@ -54,7 +55,6 @@ services:
     env_file:
       - .env
     environment:
-      - AGENT_CONTRACT_PATH=/app/contracts/liturgy-agent-contract.json
       - AGENT_URL=http://liturgy-agent:8001
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
       - A2A_BASIC_AUTH_PASSWORD=${A2A_BASIC_AUTH_PASSWORD:?A2A_BASIC_AUTH_PASSWORD is required}
@@ -83,8 +83,8 @@ services:
     env_file:
       - .env
     environment:
-      - AGENT_CONTRACT_PATH=/app/contracts/homily-agent-contract.json
       - AGENT_URL=http://homily-agent:8002
+      - HOMILY_REQUEST_TIMEOUT_SECONDS=${HOMILY_REQUEST_TIMEOUT_SECONDS:-110}
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
       - A2A_BASIC_AUTH_PASSWORD=${A2A_BASIC_AUTH_PASSWORD:?A2A_BASIC_AUTH_PASSWORD is required}
     networks:
@@ -250,10 +250,9 @@ services:
   # OpenWebUI — chat frontend for the chat-orchestrator's OpenAI-compatible API
   openwebui:
     profiles: ["dev"]
-    # v0.11.x is the first minor release line that reads DEFAULT_INTERFACE_SETTINGS;
-    # v0.10.2 silently ignored it. Pin the latest 0.11 patch (security/access-control
-    # fixes in v0.11.4); bumping past 0.11 requires re-checking the keys below.
-    image: ghcr.io/open-webui/open-webui:v0.11.4
+    # Pin the tested v0.13.0 image. Recheck DEFAULT_INTERFACE_SETTINGS and the
+    # connection/header settings below before changing this version.
+    image: ghcr.io/open-webui/open-webui:v0.13.0
     container_name: openwebui
     ports:
       # Loopback-only dev UI. prete-chat owns 3000; OpenWebUI stays on 3001
@@ -309,7 +308,7 @@ services:
   # Access at http://localhost:8080, then enter http://liturgy-agent:8001
   # Port 8080 is blocked by Hetzner firewall in production
   a2a-inspector:
-    profiles: ["dev"]
+    profiles: [debug]
     image: a2a-inspector
     ports:
       - "127.0.0.1:8080:8080"

@@ -5,7 +5,7 @@ without a thread_id and does not accumulate history across calls.
 
 The ``get_llm`` fixture is load-bearing and was verified by running it against
 the pre-change code: ``get_llm`` is replaced with a local fake, NOT with
-``TEST_MODE=true``. The ``TEST_MODE`` branch of ``a2a_protocol.llm.create_llm``
+``TEST_MODE=true``. The ``TEST_MODE`` branch of ``prete_agent_support.llm.create_llm``
 returns an ``AsyncMock``, and ``AsyncMock().bind_tools(...)`` returns a
 coroutine rather than the mock itself — so ``graph.py``'s
 ``llm_with_tools = llm.bind_tools(...)`` followed by

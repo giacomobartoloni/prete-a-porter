@@ -1,51 +1,34 @@
 # liturgy-agent
 
-Liturgical data retrieval agent. Communicates via the standard **Google A2A protocol**.
+Liturgical data retrieval agent. Communicates via the official **A2A 1.0 Python SDK**.
 
-## Endpoints
+## Endpoints and skills
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/` | Standard A2A JSON-RPC (`message/send`) |
-| `GET` | `/.well-known/agent-card.json` | Agent Card |
-| `GET` | `/tasks/{id}` | Get task status |
-| `GET` | `/tasks` | List tasks |
-| `GET` | `/health` | Health check |
-
-## Skills
-
-Callable via `message/send` with text `{"method":"...","params":{}}`:
-
-| Method | Description |
-|---|---|
-| `agent.ping` | Health check, returns pong |
-| `liturgy_agent.get_readings` | Get liturgical readings for date + occasion |
-| `liturgy_agent.get_lectionary` | Get lectionary options (marriage, baptism, funeral) |
+A2A 1.0 JSON-RPC `SendMessage` at `POST /` uses native `parts[].data`.
+Domain operations: `get_readings` (occasion and optional ISO date) and
+`get_lectionary` (marriage, baptism or funeral). Read the Agent Card at
+`GET /.well-known/agent-card.json`; `GET /health` is public. Task operations
+use the SDK JSON-RPC binding, not custom REST routes.
 
 ## Quick Start
 
+Configure both Basic Auth credentials; local HTTP is for development only.
+
 ```bash
-# Start the agent
-uv run python -m liturgy_agent.main --port 8001
-
-# Request daily readings
-curl -s -X POST http://localhost:8001/ \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": "1",
-    "method": "message/send",
-    "params": {
-      "message": {
-        "role": "user",
-        "parts": [{"text": "{\"method\":\"liturgy_agent.get_readings\",\"params\":{\"occasion\":\"mass\"}}"}]
-      }
-    }
-  }'
-
-# Ping
-curl -s http://localhost:8001/health
+uv sync --locked
+uv run --locked python -m liturgy_agent.main --port 8001
 ```
+
+```bash
+curl -fsS -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" \
+  -H 'Content-Type: application/json' -H 'A2A-Version: 1.0' \
+  http://localhost:8001/ \
+  -d '{"jsonrpc":"2.0","id":"readings-1","method":"SendMessage","params":{"message":{"messageId":"message-1","role":"ROLE_USER","parts":[{"data":{"operation":"get_readings","occasion":"mass","date":"2026-10-11"}}]}}}'
+curl -fsS http://localhost:8001/health
+```
+
+See [independent contracts](../../contracts/README.md) for the application schemas
+and deterministic tests.
 
 ## Docker
 

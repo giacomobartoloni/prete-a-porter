@@ -25,8 +25,11 @@ packages/prete-chat/
 ## Running
 
 ```bash
-# Default production UI (from the repository root)
+# Local or CI stack (A2A uses HTTP)
 docker compose up -d --build
+
+# Production stack (provision A2A_TLS_DIR first; see deploy/chainlit/README.md)
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml up -d --build
 
 # Public production URL, when DNS and Caddy TLS are configured
 open https://chat.prete-a-porter.dev
@@ -36,9 +39,9 @@ open http://localhost:3000
 ```
 
 OpenWebUI, the legacy Next.js frontend, and LibreChat are local development or
-rollback clients. With the default stack running, start the first two and their
-dependencies with `docker compose --profile dev up -d --build frontend openwebui`
-(ports 3001 and 3003). LibreChat also needs the overlay command in
+rollback clients. With the default production stack running, start the first two
+and their dependencies with `docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml up -d --build frontend openwebui`
+(ports 3001 and 3003). LibreChat also needs the TLS and LibreChat overlays in
 [`deploy/librechat/README.md`](../../deploy/librechat/README.md). Caddy's public
 route continues to target prete-chat.
 
@@ -46,7 +49,7 @@ route continues to target prete-chat.
 
 | Variable | Purpose |
 |---|---|
-| LLM provider keys + `*_MODEL_NAME` / `OPENAI_BASE_URL` | same provider selection as the core (`a2a_protocol.llm.create_llm`) |
+| LLM provider keys + `*_MODEL_NAME` / `OPENAI_BASE_URL` | same provider selection as the core (`prete_agent_support.llm.create_llm`) |
 | `A2A_LITURGY_URL` / `A2A_HOMILY_URL` / `A2A_BASIC_AUTH_*` | the in-process core calls the agents directly |
 | `CHAT_REQUEST_TIMEOUT_SECONDS` | same wall-clock bound as `/v1` (default 180) |
 | `RATE_LIMIT_MESSAGES_PER_HOUR` / `_PER_DAY` | per-user quota, same defaults as `/v1` (5 / 20) |

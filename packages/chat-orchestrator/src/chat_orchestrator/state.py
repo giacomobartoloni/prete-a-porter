@@ -19,4 +19,7 @@ class ChatState(MessagesState):
     next_action: Literal["continue", "end"]
 
     liturgical_context: dict[str, Any] | None
+    homily_context: dict[str, Any] | None
     preference_overrides: dict[str, str]
+    requested_dates: set[str]
+    failed_readings: set[tuple[str, str]]

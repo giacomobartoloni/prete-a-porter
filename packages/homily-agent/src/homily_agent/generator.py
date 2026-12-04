@@ -5,9 +5,10 @@ import logging
 import os
 from typing import Any
 
-from a2a_protocol.llm import create_llm
+from prete_agent_support.llm import create_llm
 
-from homily_agent.composition import DEFAULT_WORD_COUNTS, compose
+from homily_agent.blocking import run_blocking
+from homily_agent.composition import compose, effective_word_target
 from homily_agent.rag import RetrievalService
 from homily_agent.state import GeneratedHomily, LiturgicalReading, UserPreferences
 
@@ -17,10 +18,9 @@ logger = logging.getLogger(__name__)
 class HomilyGenerator:
     """One content owner for generation and full-draft revision.
 
-    The synchronous model call runs in LangGraph's worker for synchronous nodes,
-    not directly on the HTTP event loop. Provider requests have a 45-second
-    timeout and no SDK retries. Two composition attempts bound residual work
-    after cancellation; no automatic A2A retry should duplicate a generation.
+    Provider calls use the native asynchronous model interface with a
+    configured timeout and zero provider retries. Synchronous local retrieval
+    is offloaded and remains owned until its worker exits.
     """
 
     def __init__(self, retrieval_service: RetrievalService | None = None, llm: Any = None):
@@ -89,7 +89,7 @@ class HomilyGenerator:
             remaining -= cost
         return sources
 
-    def generate(
+    async def generate(
         self,
         liturgical_data: LiturgicalReading,
         occasion: str,
@@ -107,8 +107,8 @@ class HomilyGenerator:
             "readings": liturgical_data.model_dump(),
             "occasion": occasion,
             "preferences": preferences.model_dump(),
-            "target_word_count": preferences.target_word_count or DEFAULT_WORD_COUNTS[preferences.length],
+            "target_word_count": effective_word_target(preferences),
             "existing_draft": existing_draft,
-            "sources": self._sources(query),
+            "sources": await run_blocking(self._sources, query),
         }
-        return compose(self._model(), request)
+        return await compose(self._model(), request)

@@ -1,109 +1,57 @@
-"""
-End-to-end tests for the Liturgy Agent A2A protocol.
-"""
+"""Independent live checks for the Liturgy Agent A2A 1.0 boundary."""
 
 import pytest
+import httpx
 
-from conftest import a2a_post
+from test_liturgy_contract import liturgy_call
 
 
-class TestLiturgyAgentPing:
-    def test_ping(self, liturgy_url):
-        """agent.ping returns pong with version."""
-        resp = a2a_post(liturgy_url + "/", json={
-            "jsonrpc": "2.0", "id": "1", "method": "agent.ping", "params": {},
-        })
-        assert resp.status_code == 200
-        result = resp.json()["result"]
-        assert result["status"] == "pong"
-        assert result["agent"] == "liturgy_agent"
-        assert result["version"] is not None
+def test_health(liturgy_url):
+    result = httpx.get(liturgy_url + "/health")
+    assert result.status_code == 200
+    assert result.json() == {"status": "healthy", "agent": "liturgy_agent"}
 
 
 class TestLiturgyAgentGetReadings:
     def test_get_readings_mass(self, liturgy_url):
-        """get_readings with occasion=mass returns structured readings."""
-        resp = a2a_post(liturgy_url + "/", json={
-            "jsonrpc": "2.0", "id": "2", "method": "liturgy_agent.get_readings",
-            "params": {"occasion": "mass"},
-        })
-        assert resp.status_code == 200
-        result = resp.json()["result"]
+        result = liturgy_call(liturgy_url, "get_readings", {"occasion": "mass"})
         assert result["status"] == "success"
         data = result["data"]
         assert "date" in data
         assert "season" in data["metadata"]
         assert "color" in data["metadata"]
         for key in ("first_reading", "psalm", "gospel"):
-            assert key in data
-            assert "reference" in data[key]
+            assert data[key]["reference"].strip()
+            assert data[key]["text"].strip()
 
     def test_get_readings_specific_date(self, liturgy_url):
-        """get_readings with YYYY-MM-DD date returns readings for that date."""
-        resp = a2a_post(liturgy_url + "/", json={
-            "jsonrpc": "2.0", "id": "3", "method": "liturgy_agent.get_readings",
-            "params": {"occasion": "mass", "date": "2026-04-05"},
-        })
-        assert resp.status_code == 200
-        result = resp.json()["result"]
+        result = liturgy_call(liturgy_url, "get_readings", {"occasion": "mass", "date": "2026-04-05"})
         assert result["status"] == "success"
         assert result["data"]["date"] == "2026-04-05"
 
-    def test_get_readings_unknown_occasion(self, liturgy_url):
-        """get_readings with invalid occasion returns JSON-RPC error."""
-        resp = a2a_post(liturgy_url + "/", json={
-            "jsonrpc": "2.0", "id": "4", "method": "liturgy_agent.get_readings",
-            "params": {"occasion": "invalid_occasion"},
-        })
-        assert resp.status_code == 200
-        assert "error" in resp.json()
-
-    def test_get_readings_missing_occasion(self, liturgy_url):
-        """get_readings without required occasion returns error."""
-        resp = a2a_post(liturgy_url + "/", json={
-            "jsonrpc": "2.0", "id": "5", "method": "liturgy_agent.get_readings",
-            "params": {},
-        })
-        assert resp.status_code == 200
-        assert "error" in resp.json()
-
-    def test_get_readings_invalid_date(self, liturgy_url):
-        """get_readings with non-ISO date returns error."""
-        resp = a2a_post(liturgy_url + "/", json={
-            "jsonrpc": "2.0", "id": "6", "method": "liturgy_agent.get_readings",
-            "params": {"occasion": "mass", "date": "not-a-date"},
-        })
-        assert resp.status_code == 200
-        assert "error" in resp.json()
+    @pytest.mark.parametrize("params", [
+        {"occasion": "invalid_occasion"}, {}, {"occasion": "mass", "date": "not-a-date"},
+        {"occasion": "mass", "date": "2026-02-30"}, {"occasion": 123},
+    ])
+    def test_invalid_readings(self, liturgy_url, params):
+        assert liturgy_call(liturgy_url, "get_readings", params) == {
+            "status": "error", "error": "invalid_request",
+        }
 
 
 class TestLiturgyAgentGetLectionary:
     @pytest.mark.parametrize("occasion", ["marriage", "baptism", "funeral"])
     def test_get_lectionary(self, liturgy_url, occasion):
-        """get_lectionary returns readings for each special occasion."""
-        resp = a2a_post(liturgy_url + "/", json={
-            "jsonrpc": "2.0", "id": "7", "method": "liturgy_agent.get_lectionary",
-            "params": {"occasion": occasion},
-        })
-        assert resp.status_code == 200
-        result = resp.json()["result"]
+        result = liturgy_call(liturgy_url, "get_lectionary", {"occasion": occasion})
+        assert result["status"] == "success"
         assert result["occasion"] == occasion
         assert result["readings_count"] > 0
 
 
 class TestLiturgyAgentCache:
     def test_cache_hit(self, liturgy_url):
-        """Second call for same date returns cached data."""
-        target_date = "2026-06-01"
-        payload = {
-            "jsonrpc": "2.0", "id": "8", "method": "liturgy_agent.get_readings",
-            "params": {"occasion": "mass", "date": target_date},
-        }
-        resp1 = a2a_post(liturgy_url + "/", json=payload)
-        assert resp1.json()["result"]["status"] == "success"
-
-        resp2 = a2a_post(liturgy_url + "/", json=payload)
-        assert resp2.json()["result"]["status"] == "success"
-        # Cache may be "web" if not implemented, but should not error
-        source = resp2.json()["result"].get("source")
-        assert source in ("cache", "web")
+        params = {"occasion": "mass", "date": "2026-06-01"}
+        assert liturgy_call(liturgy_url, "get_readings", params)["status"] == "success"
+        result = liturgy_call(liturgy_url, "get_readings", params)
+        assert result["status"] == "success"
+        assert result["source"] == "cache"

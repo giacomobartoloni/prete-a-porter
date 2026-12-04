@@ -60,16 +60,16 @@ jobs:
 
       - name: Install prete-chat
         working-directory: packages/prete-chat
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Run Postgres-backed unit/integration tests
         working-directory: packages/prete-chat
-        run: uv run pytest tests/test_auth_postgres_integration.py::TestPasswordHashServerSide -v --junit-xml=postgres-auth-results.xml
+        run: uv run --locked pytest tests/test_auth_postgres_integration.py::TestPasswordHashServerSide -v --junit-xml=postgres-auth-results.xml
 
       - name: Start Chainlit
         working-directory: packages/prete-chat
         run: |
-          uv run chainlit run src/prete_chat/app.py -h --host 127.0.0.1 --port 8000 &
+          uv run --locked chainlit run src/prete_chat/app.py -h --host 127.0.0.1 --port 8000 &
           echo "CHAINLIT_PID=$!" >> $GITHUB_ENV
           for i in $(seq 1 40); do
             if curl -sf http://127.0.0.1:8000/health >/dev/null; then
@@ -83,7 +83,7 @@ jobs:
 
       - name: Run HTTP /user security smoke
         working-directory: packages/prete-chat
-        run: uv run pytest tests/test_auth_postgres_integration.py::TestChainlitHttpUserEndpoint -v --junit-xml=postgres-http-results.xml
+        run: uv run --locked pytest tests/test_auth_postgres_integration.py::TestChainlitHttpUserEndpoint -v --junit-xml=postgres-http-results.xml
 
       - name: Upload test results
         uses: actions/upload-artifact@v4

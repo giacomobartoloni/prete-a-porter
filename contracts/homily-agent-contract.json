@@ -1,70 +1,33 @@
 {
   "name": "homily-agent",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "description": "Homily generation agent for spiritual content creation",
   "transport": {
     "type": "http",
     "port": 8002,
     "endpoint": "/",
-    "message_send_endpoint": "/message:send",
     "authentication": "HTTP Basic Auth on application routes; /health is public"
   },
   "protocol": {
     "type": "jsonrpc",
-    "version": "2.0"
+    "version": "2.0",
+    "a2a_version": "1.0",
+    "method": "SendMessage",
+    "input": "Message.parts[0].data",
+    "output": "result.message.parts[0].data"
   },
-  "methods": [
+  "error_codes": {
+    "-32601": "JSON-RPC method not found",
+    "-32602": "Invalid protocol parameters",
+    "-32603": "Unexpected internal error"
+  },
+  "error_semantics": {
+    "domain": "Invalid input, server deadline and exhausted admission capacity return direct structured error Messages. Unexpected model or service failures use sanitized SDK errors and bounded FAILED tasks.",
+    "protocol": "Malformed protocol requests and unknown RPC methods use standard SDK JSON-RPC errors; unexpected executor failures are not successful domain results."
+  },
+  "operations": [
     {
-      "name": "agent.ping",
-      "description": "Health check endpoint to verify agent availability",
-      "params": {
-        "additionalProperties": false,
-        "properties": {},
-        "type": "object"
-      },
-      "returns": {
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "const": "pong",
-            "type": "string"
-          },
-          "agent": {
-            "type": "string",
-            "const": "homily_agent"
-          },
-          "version": {
-            "pattern": "\\S",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "agent",
-          "version"
-        ],
-        "type": "object"
-      },
-      "examples": {
-        "request": {
-          "jsonrpc": "2.0",
-          "id": "1",
-          "method": "agent.ping",
-          "params": {}
-        },
-        "response": {
-          "jsonrpc": "2.0",
-          "id": "1",
-          "result": {
-            "status": "pong",
-            "agent": "homily_agent",
-            "version": "0.1.0"
-          }
-        }
-      }
-    },
-    {
-      "name": "homily.generate",
+      "name": "generate",
       "description": "Generate a new homily based on liturgical readings and preferences",
       "params": {
         "additionalProperties": false,
@@ -425,6 +388,19 @@
                 ],
                 "default": null
               },
+              "max_word_count": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 3000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
               "instructions": {
                 "anyOf": [
                   {
@@ -447,150 +423,221 @@
         "type": "object"
       },
       "returns": {
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "const": "success",
-            "type": "string"
-          },
-          "data": {
+        "oneOf": [
+          {
             "additionalProperties": false,
             "properties": {
-              "homily": {
+              "status": {
+                "const": "success",
+                "type": "string"
+              },
+              "data": {
                 "additionalProperties": false,
                 "properties": {
-                  "introduction": {
+                  "homily": {
                     "additionalProperties": false,
                     "properties": {
-                      "title": {
-                        "pattern": "\\S",
+                      "introduction": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "reading_reflection": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "practical_application": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "conclusion": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "occasion": {
+                        "enum": [
+                          "mass",
+                          "marriage",
+                          "baptism",
+                          "funeral"
+                        ],
                         "type": "string"
                       },
-                      "content": {
-                        "pattern": "\\S",
+                      "liturgical_date": {
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                         "type": "string"
                       }
                     },
                     "required": [
-                      "title",
-                      "content"
+                      "introduction",
+                      "reading_reflection",
+                      "practical_application",
+                      "conclusion",
+                      "occasion",
+                      "liturgical_date"
                     ],
                     "type": "object"
                   },
-                  "reading_reflection": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "title": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      },
-                      "content": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      }
+                  "sources": {
+                    "items": {
+                      "type": "string"
                     },
-                    "required": [
-                      "title",
-                      "content"
-                    ],
-                    "type": "object"
+                    "type": "array"
                   },
-                  "practical_application": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "title": {
-                        "pattern": "\\S",
-                        "type": "string"
+                  "length_warning": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "target_word_count": {
+                            "maximum": 3000,
+                            "minimum": 50,
+                            "type": "integer"
+                          },
+                          "actual_word_count": {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "target_word_count",
+                          "actual_word_count"
+                        ],
+                        "type": "object"
                       },
-                      "content": {
-                        "pattern": "\\S",
-                        "type": "string"
+                      {
+                        "type": "null"
                       }
-                    },
-                    "required": [
-                      "title",
-                      "content"
                     ],
-                    "type": "object"
-                  },
-                  "conclusion": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "title": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      },
-                      "content": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "title",
-                      "content"
-                    ],
-                    "type": "object"
-                  },
-                  "occasion": {
-                    "enum": [
-                      "mass",
-                      "marriage",
-                      "baptism",
-                      "funeral"
-                    ],
-                    "type": "string"
-                  },
-                  "liturgical_date": {
-                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-                    "type": "string"
+                    "default": null
                   }
                 },
                 "required": [
-                  "introduction",
-                  "reading_reflection",
-                  "practical_application",
-                  "conclusion",
-                  "occasion",
-                  "liturgical_date"
+                  "homily",
+                  "sources"
                 ],
                 "type": "object"
-              },
-              "sources": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
               }
             },
             "required": [
-              "homily",
-              "sources"
+              "status",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "error",
+                "type": "string"
+              },
+              "error": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "status",
+              "error"
             ],
             "type": "object"
           }
-        },
-        "required": [
-          "status",
-          "data"
-        ],
-        "type": "object"
+        ]
       },
       "errors": [
         {
-          "code": -32603,
-          "message": "Internal error",
-          "data": {
-            "error_id": "example1"
-          },
-          "condition": "Custom handler rejects input or fails; details are logged server-side only"
+          "status": "error",
+          "error": "invalid_request"
+        },
+        {
+          "status": "error",
+          "error": "deadline_exceeded"
+        },
+        {
+          "status": "error",
+          "error": "agent_busy"
+        },
+        {
+          "status": "error",
+          "error": "output_token_limit"
+        },
+        {
+          "status": "error",
+          "error": "invalid_model_output"
         }
       ],
       "examples": {
         "request": {
-          "jsonrpc": "2.0",
-          "id": "2",
-          "method": "homily.generate",
-          "params": {
+          "request": {
+            "operation": "generate",
             "liturgical_data": {
               "date": "2026-05-19",
               "occasion": "mass",
@@ -628,8 +675,6 @@
           }
         },
         "response": {
-          "jsonrpc": "2.0",
-          "id": "2",
           "result": {
             "status": "success",
             "data": {
@@ -660,21 +705,15 @@
           }
         },
         "response_error": {
-          "jsonrpc": "2.0",
-          "id": "2",
-          "error": {
-            "code": -32603,
-            "message": "Internal error",
-            "data": {
-              "error_id": "example1"
-            }
+          "result": {
+            "status": "error",
+            "error": "invalid_request"
           }
         }
-      },
-      "semantics": "Occasions must be canonical and agree across request/data/metadata. Missing nested occasions inherit the request. Metadata may be omitted; the producer supplies defaults. Direct Homily input completeness is not strengthened here. Unsupported preference aliases are not part of this contract."
+      }
     },
     {
-      "name": "homily.refine",
+      "name": "refine",
       "description": "Refine an existing homily draft based on feedback",
       "params": {
         "additionalProperties": false,
@@ -1035,6 +1074,19 @@
                 ],
                 "default": null
               },
+              "max_word_count": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 3000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
               "instructions": {
                 "anyOf": [
                   {
@@ -1062,150 +1114,221 @@
         "type": "object"
       },
       "returns": {
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "const": "success",
-            "type": "string"
-          },
-          "data": {
+        "oneOf": [
+          {
             "additionalProperties": false,
             "properties": {
-              "homily": {
+              "status": {
+                "const": "success",
+                "type": "string"
+              },
+              "data": {
                 "additionalProperties": false,
                 "properties": {
-                  "introduction": {
+                  "homily": {
                     "additionalProperties": false,
                     "properties": {
-                      "title": {
-                        "pattern": "\\S",
+                      "introduction": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "reading_reflection": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "practical_application": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "conclusion": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "occasion": {
+                        "enum": [
+                          "mass",
+                          "marriage",
+                          "baptism",
+                          "funeral"
+                        ],
                         "type": "string"
                       },
-                      "content": {
-                        "pattern": "\\S",
+                      "liturgical_date": {
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                         "type": "string"
                       }
                     },
                     "required": [
-                      "title",
-                      "content"
+                      "introduction",
+                      "reading_reflection",
+                      "practical_application",
+                      "conclusion",
+                      "occasion",
+                      "liturgical_date"
                     ],
                     "type": "object"
                   },
-                  "reading_reflection": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "title": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      },
-                      "content": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      }
+                  "sources": {
+                    "items": {
+                      "type": "string"
                     },
-                    "required": [
-                      "title",
-                      "content"
-                    ],
-                    "type": "object"
+                    "type": "array"
                   },
-                  "practical_application": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "title": {
-                        "pattern": "\\S",
-                        "type": "string"
+                  "length_warning": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "target_word_count": {
+                            "maximum": 3000,
+                            "minimum": 50,
+                            "type": "integer"
+                          },
+                          "actual_word_count": {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "target_word_count",
+                          "actual_word_count"
+                        ],
+                        "type": "object"
                       },
-                      "content": {
-                        "pattern": "\\S",
-                        "type": "string"
+                      {
+                        "type": "null"
                       }
-                    },
-                    "required": [
-                      "title",
-                      "content"
                     ],
-                    "type": "object"
-                  },
-                  "conclusion": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "title": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      },
-                      "content": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "title",
-                      "content"
-                    ],
-                    "type": "object"
-                  },
-                  "occasion": {
-                    "enum": [
-                      "mass",
-                      "marriage",
-                      "baptism",
-                      "funeral"
-                    ],
-                    "type": "string"
-                  },
-                  "liturgical_date": {
-                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-                    "type": "string"
+                    "default": null
                   }
                 },
                 "required": [
-                  "introduction",
-                  "reading_reflection",
-                  "practical_application",
-                  "conclusion",
-                  "occasion",
-                  "liturgical_date"
+                  "homily",
+                  "sources"
                 ],
                 "type": "object"
-              },
-              "sources": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
               }
             },
             "required": [
-              "homily",
-              "sources"
+              "status",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "error",
+                "type": "string"
+              },
+              "error": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "status",
+              "error"
             ],
             "type": "object"
           }
-        },
-        "required": [
-          "status",
-          "data"
-        ],
-        "type": "object"
+        ]
       },
       "errors": [
         {
-          "code": -32603,
-          "message": "Internal error",
-          "data": {
-            "error_id": "example1"
-          },
-          "condition": "Custom handler rejects input or fails; details are logged server-side only"
+          "status": "error",
+          "error": "invalid_request"
+        },
+        {
+          "status": "error",
+          "error": "deadline_exceeded"
+        },
+        {
+          "status": "error",
+          "error": "agent_busy"
+        },
+        {
+          "status": "error",
+          "error": "output_token_limit"
+        },
+        {
+          "status": "error",
+          "error": "invalid_model_output"
         }
       ],
       "examples": {
         "request": {
-          "jsonrpc": "2.0",
-          "id": "2",
-          "method": "homily.refine",
-          "params": {
+          "request": {
+            "operation": "refine",
             "liturgical_data": {
               "date": "2026-05-19",
               "occasion": "mass",
@@ -1244,8 +1367,6 @@
           }
         },
         "response": {
-          "jsonrpc": "2.0",
-          "id": "2",
           "result": {
             "status": "success",
             "data": {
@@ -1276,21 +1397,15 @@
           }
         },
         "response_error": {
-          "jsonrpc": "2.0",
-          "id": "2",
-          "error": {
-            "code": -32603,
-            "message": "Internal error",
-            "data": {
-              "error_id": "example1"
-            }
+          "result": {
+            "status": "error",
+            "error": "invalid_request"
           }
         }
-      },
-      "semantics": "Occasions must be canonical and agree across request/data/metadata. Missing nested occasions inherit the request. Metadata may be omitted; the producer supplies defaults. Direct Homily input completeness is not strengthened here. Unsupported preference aliases are not part of this contract."
+      }
     },
     {
-      "name": "homily.adjust_tone",
+      "name": "adjust_tone",
       "description": "Adjust the tone of a homily based on preferences",
       "params": {
         "additionalProperties": false,
@@ -1651,6 +1766,19 @@
                 ],
                 "default": null
               },
+              "max_word_count": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 3000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
               "instructions": {
                 "anyOf": [
                   {
@@ -1678,150 +1806,221 @@
         "type": "object"
       },
       "returns": {
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "const": "success",
-            "type": "string"
-          },
-          "data": {
+        "oneOf": [
+          {
             "additionalProperties": false,
             "properties": {
-              "homily": {
+              "status": {
+                "const": "success",
+                "type": "string"
+              },
+              "data": {
                 "additionalProperties": false,
                 "properties": {
-                  "introduction": {
+                  "homily": {
                     "additionalProperties": false,
                     "properties": {
-                      "title": {
-                        "pattern": "\\S",
+                      "introduction": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "reading_reflection": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "practical_application": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "conclusion": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "content": {
+                            "pattern": "\\S",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "occasion": {
+                        "enum": [
+                          "mass",
+                          "marriage",
+                          "baptism",
+                          "funeral"
+                        ],
                         "type": "string"
                       },
-                      "content": {
-                        "pattern": "\\S",
+                      "liturgical_date": {
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                         "type": "string"
                       }
                     },
                     "required": [
-                      "title",
-                      "content"
+                      "introduction",
+                      "reading_reflection",
+                      "practical_application",
+                      "conclusion",
+                      "occasion",
+                      "liturgical_date"
                     ],
                     "type": "object"
                   },
-                  "reading_reflection": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "title": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      },
-                      "content": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      }
+                  "sources": {
+                    "items": {
+                      "type": "string"
                     },
-                    "required": [
-                      "title",
-                      "content"
-                    ],
-                    "type": "object"
+                    "type": "array"
                   },
-                  "practical_application": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "title": {
-                        "pattern": "\\S",
-                        "type": "string"
+                  "length_warning": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "target_word_count": {
+                            "maximum": 3000,
+                            "minimum": 50,
+                            "type": "integer"
+                          },
+                          "actual_word_count": {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "target_word_count",
+                          "actual_word_count"
+                        ],
+                        "type": "object"
                       },
-                      "content": {
-                        "pattern": "\\S",
-                        "type": "string"
+                      {
+                        "type": "null"
                       }
-                    },
-                    "required": [
-                      "title",
-                      "content"
                     ],
-                    "type": "object"
-                  },
-                  "conclusion": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "title": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      },
-                      "content": {
-                        "pattern": "\\S",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "title",
-                      "content"
-                    ],
-                    "type": "object"
-                  },
-                  "occasion": {
-                    "enum": [
-                      "mass",
-                      "marriage",
-                      "baptism",
-                      "funeral"
-                    ],
-                    "type": "string"
-                  },
-                  "liturgical_date": {
-                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-                    "type": "string"
+                    "default": null
                   }
                 },
                 "required": [
-                  "introduction",
-                  "reading_reflection",
-                  "practical_application",
-                  "conclusion",
-                  "occasion",
-                  "liturgical_date"
+                  "homily",
+                  "sources"
                 ],
                 "type": "object"
-              },
-              "sources": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
               }
             },
             "required": [
-              "homily",
-              "sources"
+              "status",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "error",
+                "type": "string"
+              },
+              "error": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "status",
+              "error"
             ],
             "type": "object"
           }
-        },
-        "required": [
-          "status",
-          "data"
-        ],
-        "type": "object"
+        ]
       },
       "errors": [
         {
-          "code": -32603,
-          "message": "Internal error",
-          "data": {
-            "error_id": "example1"
-          },
-          "condition": "Custom handler rejects input or fails; details are logged server-side only"
+          "status": "error",
+          "error": "invalid_request"
+        },
+        {
+          "status": "error",
+          "error": "deadline_exceeded"
+        },
+        {
+          "status": "error",
+          "error": "agent_busy"
+        },
+        {
+          "status": "error",
+          "error": "output_token_limit"
+        },
+        {
+          "status": "error",
+          "error": "invalid_model_output"
         }
       ],
       "examples": {
         "request": {
-          "jsonrpc": "2.0",
-          "id": "2",
-          "method": "homily.adjust_tone",
-          "params": {
+          "request": {
+            "operation": "adjust_tone",
             "liturgical_data": {
               "date": "2026-05-19",
               "occasion": "mass",
@@ -1860,8 +2059,6 @@
           }
         },
         "response": {
-          "jsonrpc": "2.0",
-          "id": "2",
           "result": {
             "status": "success",
             "data": {
@@ -1892,26 +2089,12 @@
           }
         },
         "response_error": {
-          "jsonrpc": "2.0",
-          "id": "2",
-          "error": {
-            "code": -32603,
-            "message": "Internal error",
-            "data": {
-              "error_id": "example1"
-            }
+          "result": {
+            "status": "error",
+            "error": "invalid_request"
           }
         }
-      },
-      "semantics": "Occasions must be canonical and agree across request/data/metadata. Missing nested occasions inherit the request. Metadata may be omitted; the producer supplies defaults. Direct Homily input completeness is not strengthened here. Unsupported preference aliases are not part of this contract."
+      }
     }
-  ],
-  "error_codes": {
-    "-32603": "Internal error; sanitized custom-handler failure with data.error_id"
-  },
-  "error_semantics": {
-    "custom_root": "Custom method exceptions (unknown method, invalid/missing parameters, unexpected failures) return -32603 Internal error with data.error_id. Typed -32601/-32602 mapping is deferred.",
-    "message_send": "Handler exceptions inside message/send become sanitized error text in the agent reply, not a JSON-RPC error envelope.",
-    "built_in_routes": "Task routing has separate behavior; this contract does not promise custom-handler -32601/-32602 or domain-specific codes."
-  }
+  ]
 }

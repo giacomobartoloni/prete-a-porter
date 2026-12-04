@@ -32,7 +32,7 @@ class Model:
         self.outputs = list(outputs)
         self.requests = []
 
-    def invoke(self, messages):
+    async def ainvoke(self, messages):
         self.requests.append(messages)
         value = self.outputs[min(len(self.requests) - 1, len(self.outputs) - 1)]
         if isinstance(value, Exception):
@@ -49,7 +49,8 @@ class Corpus:
         ]
 
 
-def test_generation_uses_full_readings_preferences_and_selected_sources():
+@pytest.mark.asyncio
+async def test_generation_uses_full_readings_preferences_and_selected_sources():
     llm = Model(response(200, ["S1", "invented", "S1"]))
     prefs = UserPreferences(
         target_audience="youth",
@@ -57,7 +58,7 @@ def test_generation_uses_full_readings_preferences_and_selected_sources():
         instructions="Santi: un esempio concreto tra fratelli",
         themes=["pace"],
     )
-    homily, sources = HomilyGenerator(Corpus(), llm=llm).generate(readings(), "mass", prefs)
+    homily, sources = await HomilyGenerator(Corpus(), llm=llm).generate(readings(), "mass", prefs)
     request = json.loads(llm.requests[0][-1].content)
     assert request["readings"]["gospel"]["text"] == "BEATI GLI OPERATORI DI PACE"
     assert request["readings"]["first_reading"]["text"] == "UNA MOLTITUDINE DI OGNI NAZIONE"
@@ -69,10 +70,11 @@ def test_generation_uses_full_readings_preferences_and_selected_sources():
     assert sources == ["CCC §2447"]
 
 
-def test_revision_receives_complete_draft_and_explicit_instruction():
+@pytest.mark.asyncio
+async def test_revision_receives_complete_draft_and_explicit_instruction():
     llm = Model(response())
     draft = "Bozza originale: due amici a scuola, poi fanno pace."
-    HomilyGenerator(llm=llm).generate(
+    await HomilyGenerator(llm=llm).generate(
         readings(),
         "mass",
         UserPreferences(target_word_count=200, instructions="Sostituisci scuola con fratelli"),
@@ -87,45 +89,80 @@ def test_revision_receives_complete_draft_and_explicit_instruction():
 @pytest.mark.parametrize(
     "invalid", ["not json", response(20), response(200) | {"conclusion": {"title": "fine", "content": "  "}}]
 )
-def test_invalid_output_gets_only_one_corrective_attempt(invalid):
+@pytest.mark.asyncio
+async def test_invalid_output_gets_only_one_corrective_attempt(invalid):
     llm = Model(invalid, response())
-    homily, _ = HomilyGenerator(llm=llm).generate(readings(), "mass", UserPreferences(target_word_count=200))
+    homily, _ = await HomilyGenerator(llm=llm).generate(readings(), "mass", UserPreferences(target_word_count=200))
     assert homily.conclusion.content.strip()
     assert len(llm.requests) == 2
     assert "correction" in json.loads(llm.requests[1][-1].content)
 
 
-def test_persistent_bad_output_fails_without_template_fallback():
+@pytest.mark.asyncio
+async def test_persistent_bad_output_fails_without_template_fallback():
     llm = Model("bad")
     with pytest.raises(ValueError, match="valid homily"):
-        HomilyGenerator(llm=llm).generate(readings(), "mass", UserPreferences(target_word_count=200))
+        await HomilyGenerator(llm=llm).generate(readings(), "mass", UserPreferences(target_word_count=200))
     assert len(llm.requests) == 2
 
 
-def test_provider_failure_does_not_retry_or_expose_details():
+@pytest.mark.asyncio
+async def test_provider_failure_does_not_retry_or_expose_details():
     llm = Model(RuntimeError("private-provider-token"))
     with pytest.raises(RuntimeError, match="model is unavailable") as error:
-        HomilyGenerator(llm=llm).generate(readings(), "mass", UserPreferences())
+        await HomilyGenerator(llm=llm).generate(readings(), "mass", UserPreferences())
     assert "private-provider-token" not in str(error.value)
     assert len(llm.requests) == 1
 
 
-def test_source_context_is_bounded():
+@pytest.mark.parametrize(
+    "response_metadata",
+    [
+        {"finish_reason": "length"},
+        {"finish_reason": "max_tokens"},
+        {"finish_reason": "MAX_TOKENS"},
+        {"normalized_finish_reason": "length"},
+        {"stop_reason": "max_tokens"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_provider_finish_reason_length_is_reported_without_correction_retry(response_metadata):
+    from homily_agent.errors import HomilyOutputLimitError
+
+    class TruncatedModel(Model):
+        async def ainvoke(self, messages):
+            self.requests.append(messages)
+            return AIMessage(
+                content='{"introduction":',
+                response_metadata=response_metadata,
+            )
+
+    llm = TruncatedModel()
+    with pytest.raises(HomilyOutputLimitError):
+        await HomilyGenerator(llm=llm).generate(
+            readings(), "mass", UserPreferences(target_word_count=200)
+        )
+    assert len(llm.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_source_context_is_bounded():
     class LargeCorpus:
         def retrieve(self, query):
             return [RetrievedDocument("a" * 8000, f"source-{i}", 0.9, {}) for i in range(12)]
 
     llm = Model(response())
-    HomilyGenerator(LargeCorpus(), llm=llm).generate(readings(), "mass", UserPreferences(target_word_count=200))
+    await HomilyGenerator(LargeCorpus(), llm=llm).generate(readings(), "mass", UserPreferences(target_word_count=200))
     sources = json.loads(llm.requests[0][-1].content)["sources"]
     assert sum(len(s["content"]) for s in sources) <= 12000
     assert all(len(s["content"]) <= 2500 for s in sources)
 
 
-def test_provider_text_blocks_and_json_fence_are_supported():
+@pytest.mark.asyncio
+async def test_provider_text_blocks_and_json_fence_are_supported():
     text = "```json\n" + json.dumps(response()) + "\n```"
     llm = Model([{"type": "text", "text": text}])
-    homily, _ = HomilyGenerator(llm=llm).generate(readings(), "mass", UserPreferences(target_word_count=200))
+    homily, _ = await HomilyGenerator(llm=llm).generate(readings(), "mass", UserPreferences(target_word_count=200))
     assert homily.conclusion.content.strip()
 
 
@@ -140,9 +177,10 @@ def test_oversized_instructions_are_rejected():
         UserPreferences(instructions="x" * 4001)
 
 
-def test_fixture_mode_runs_real_generator_without_provider(monkeypatch):
+@pytest.mark.asyncio
+async def test_fixture_mode_runs_real_generator_without_provider(monkeypatch):
     monkeypatch.setenv("TEST_MODE", "true")
-    homily, _ = HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
+    homily, _ = await HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
     contents = " ".join(
         getattr(homily, k).content
         for k in ["introduction", "reading_reflection", "practical_application", "conclusion"]
@@ -152,7 +190,7 @@ def test_fixture_mode_runs_real_generator_without_provider(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_compiled_graph_does_not_block_event_loop():
+async def test_compiled_graph_uses_native_async_provider():
     import asyncio
     import threading
 
@@ -163,15 +201,15 @@ async def test_compiled_graph_does_not_block_event_loop():
     worker_threads = []
 
     class ObservedModel(Model):
-        def invoke(self, messages):
+        async def ainvoke(self, messages):
             worker_threads.append(threading.get_ident())
-            return super().invoke(messages)
+            return await super().ainvoke(messages)
 
     graph = create_homily_graph(generator=HomilyGenerator(llm=ObservedModel(response())))
     state = HomilyAgentState(liturgical_data=readings(), user_preferences=UserPreferences(target_word_count=200))
     output = await asyncio.wait_for(graph.ainvoke({"homily_state": state}), timeout=3)
     assert output["homily_state"].generated_homily is not None
-    assert worker_threads and loop_thread not in worker_threads
+    assert worker_threads == [loop_thread]
 
 
 @pytest.mark.asyncio
@@ -181,14 +219,15 @@ async def test_fixture_handler_avoids_real_retrieval(monkeypatch):
     monkeypatch.setenv("TEST_MODE", "true")
     handler = HomilyAgentHandler()
     result = await handler(
-        "homily.generate", {"liturgical_data": readings().model_dump(), "preferences": {"target_word_count": 200}}
+        "generate", {"liturgical_data": readings().model_dump(), "preferences": {"target_word_count": 200}}
     )
     assert handler.retrieval_service is None
     assert result["status"] == "success"
     assert "fixture" in result["data"]["homily"]["introduction"]["content"]
 
 
-def test_model_runtime_limits_are_configurable_and_have_portable_default(monkeypatch):
+@pytest.mark.asyncio
+async def test_model_runtime_limits_are_configurable_and_have_portable_default(monkeypatch):
     from homily_agent import generator
 
     observed = {}
@@ -201,15 +240,16 @@ def test_model_runtime_limits_are_configurable_and_have_portable_default(monkeyp
     monkeypatch.delenv("HOMILY_MAX_OUTPUT_TOKENS", raising=False)
     monkeypatch.delenv("HOMILY_MODEL_TIMEOUT_SECONDS", raising=False)
     monkeypatch.setattr(generator, "create_llm", factory)
-    HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
+    await HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
     assert observed == {"timeout": 45, "max_retries": 0, "max_tokens": 4096}
     monkeypatch.setenv("HOMILY_MAX_OUTPUT_TOKENS", "8192")
     monkeypatch.setenv("HOMILY_MODEL_TIMEOUT_SECONDS", "60")
-    HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
+    await HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
     assert observed == {"timeout": 60, "max_retries": 0, "max_tokens": 8192}
 
 
-def test_optional_reasoning_control_is_explicit_and_openai_only(monkeypatch):
+@pytest.mark.asyncio
+async def test_optional_reasoning_control_is_explicit_and_openai_only(monkeypatch):
     from homily_agent import generator
 
     monkeypatch.delenv("TEST_MODE", raising=False)
@@ -224,58 +264,63 @@ def test_optional_reasoning_control_is_explicit_and_openai_only(monkeypatch):
             return self
 
     monkeypatch.setattr(generator, "create_llm", lambda **kwargs: OpenAIModel(response()))
-    HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
+    await HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
     assert bound == [{"reasoning_effort": "none"}]
     monkeypatch.setattr(generator, "create_llm", lambda **kwargs: Model(response()))
     invalid = HomilyGenerator()
     for _ in range(2):
         with pytest.raises(ValueError, match="OpenAI-compatible"):
-            invalid.generate(readings(), "mass", UserPreferences(target_word_count=200))
+            await invalid.generate(readings(), "mass", UserPreferences(target_word_count=200))
 
 
-def test_nontext_provider_payload_gets_a_bounded_correction():
+@pytest.mark.asyncio
+async def test_nontext_provider_payload_gets_a_bounded_correction():
     from types import SimpleNamespace
 
     class NontextModel(Model):
-        def invoke(self, messages):
+        async def ainvoke(self, messages):
             if not self.requests:
                 self.requests.append(messages)
                 return SimpleNamespace(content=None)
-            return super().invoke(messages)
+            return await super().ainvoke(messages)
 
     model = NontextModel(response())
-    homily, _ = HomilyGenerator(llm=model).generate(readings(), "mass", UserPreferences(target_word_count=200))
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", UserPreferences(target_word_count=200))
     assert homily.conclusion.content.strip()
     assert len(model.requests) == 2
 
 
-def test_unconfigured_production_never_falls_back_to_fixture(monkeypatch):
-    from a2a_protocol.llm import LLMNotConfiguredError
+@pytest.mark.asyncio
+async def test_unconfigured_production_never_falls_back_to_fixture(monkeypatch):
+    from prete_agent_support.llm import LLMNotConfiguredError
 
     for key in ["TEST_MODE", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY"]:
         monkeypatch.delenv(key, raising=False)
     with pytest.raises(LLMNotConfiguredError):
-        HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
+        await HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
 
 
 @pytest.mark.parametrize("length,target", [("short", 650), ("medium", 1100), ("long", 1600)])
-def test_legacy_length_selects_target_when_no_word_count_is_given(length, target):
+@pytest.mark.asyncio
+async def test_legacy_length_selects_target_when_no_word_count_is_given(length, target):
     model = Model(response(target))
-    homily, _ = HomilyGenerator(llm=model).generate(readings(), "mass", UserPreferences(length=length))
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", UserPreferences(length=length))
     assert json.loads(model.requests[0][-1].content)["target_word_count"] == target
     assert homily.introduction.content.strip()
 
 
-def test_blank_draft_is_rejected_before_model_call():
+@pytest.mark.asyncio
+async def test_blank_draft_is_rejected_before_model_call():
     model = Model(response())
     with pytest.raises(ValueError, match="blank"):
-        HomilyGenerator(llm=model).generate(
+        await HomilyGenerator(llm=model).generate(
             readings(), "mass", UserPreferences(target_word_count=200), existing_draft="   "
         )
     assert model.requests == []
 
 
-def test_second_oversized_draft_can_remove_only_complete_optional_sentences():
+@pytest.mark.asyncio
+async def test_second_oversized_draft_can_remove_only_complete_optional_sentences():
     draft = response(200)
     # 275 words: all practical narrative stays; optional sentences can be omitted.
     for key in draft:
@@ -285,7 +330,7 @@ def test_second_oversized_draft_can_remove_only_complete_optional_sentences():
         " Due fratelli litigano per un gioco e scelgono di ascoltarsi prima di chiedersi perdono sinceramente."
     )
     model = Model(draft)
-    homily, _ = HomilyGenerator(llm=model).generate(readings(), "mass", UserPreferences(target_word_count=200))
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", UserPreferences(target_word_count=200))
     assert len(model.requests) == 2
     assert homily.practical_application.content == draft["practical_application"]["content"]
     count = sum(len(getattr(homily, key).content.split()) for key in draft if key != "used_source_ids")
@@ -293,9 +338,15 @@ def test_second_oversized_draft_can_remove_only_complete_optional_sentences():
     assert all(getattr(homily, key).content.endswith(".") for key in draft if key != "used_source_ids")
 
 
-def test_oversize_without_safe_sentence_boundaries_still_fails():
-    with pytest.raises(ValueError, match="valid homily"):
-        HomilyGenerator(llm=Model(response(280))).generate(readings(), "mass", UserPreferences(target_word_count=200))
+@pytest.mark.asyncio
+async def test_oversize_without_safe_sentence_boundaries_is_accepted_for_soft_target():
+    model = Model(response(280))
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", UserPreferences(target_word_count=200))
+    assert len(model.requests) == 2
+    from homily_agent.composition import length_warning
+    assert length_warning(homily, UserPreferences(target_word_count=200)) == {
+        "target_word_count": 200, "actual_word_count": 280,
+    }
 
 
 @pytest.mark.parametrize(
@@ -319,7 +370,8 @@ def test_sentence_fitting_never_removes_fragments_inside_quotes_or_abbreviations
     assert result.introduction.content == original
 
 
-def test_optional_json_mode_is_bound_with_reasoning_and_rejects_other_providers(monkeypatch):
+@pytest.mark.asyncio
+async def test_optional_json_mode_is_bound_with_reasoning_and_rejects_other_providers(monkeypatch):
     from homily_agent import generator
 
     monkeypatch.delenv("TEST_MODE", raising=False)
@@ -335,20 +387,84 @@ def test_optional_json_mode_is_bound_with_reasoning_and_rejects_other_providers(
             return self
 
     monkeypatch.setattr(generator, "create_llm", lambda **kwargs: OpenAIModel(response()))
-    HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
+    await HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
     assert observed == [{"reasoning_effort": "none", "response_format": {"type": "json_object"}}]
     monkeypatch.delenv("HOMILY_OPENAI_REASONING_EFFORT")
     monkeypatch.setattr(generator, "create_llm", lambda **kwargs: Model(response()))
     with pytest.raises(ValueError, match="OpenAI-compatible"):
-        HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
+        await HomilyGenerator().generate(readings(), "mass", UserPreferences(target_word_count=200))
 
 
-def test_length_correction_edits_rejected_prose_without_repeating_original_draft():
+@pytest.mark.asyncio
+async def test_length_correction_edits_rejected_prose_without_repeating_original_draft():
     model = Model(response(280), response())
     prefs = UserPreferences(target_word_count=200, instructions="Sostituisci scuola con una lite tra fratelli")
-    HomilyGenerator(llm=model).generate(readings(), "mass", prefs, existing_draft="UNIQUE_ORIGINAL_DRAFT")
+    await HomilyGenerator(llm=model).generate(readings(), "mass", prefs, existing_draft="UNIQUE_ORIGINAL_DRAFT")
     corrective = "\n".join(message.content for message in model.requests[1])
     assert "UNIQUE_ORIGINAL_DRAFT" not in corrective
     assert "UNA MOLTITUDINE DI OGNI NAZIONE" not in corrective
     assert "lite tra fratelli" in corrective
     assert "pace" in corrective
+
+
+@pytest.mark.asyncio
+async def test_explicit_maximum_rejects_output_within_approximate_tolerance():
+    model = Model(response(220), response(200))
+    prefs = UserPreferences(target_word_count=200, max_word_count=200)
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", prefs)
+    assert len(model.requests) == 2
+    assert sum(len(getattr(homily, key).content.split()) for key in (
+        "introduction", "reading_reflection", "practical_application", "conclusion"
+    )) == 200
+    assert json.loads(model.requests[0][-1].content)["word_count_range"] == {"minimum": 170, "maximum": 200}
+    assert json.loads(model.requests[1][-1].content)["maximum_total_words"] == 200
+
+
+@pytest.mark.asyncio
+async def test_hard_maximum_never_accepts_persistent_excess():
+    model = Model(response(220))
+    with pytest.raises(ValueError, match="valid homily"):
+        await HomilyGenerator(llm=model).generate(
+            readings(), "mass", UserPreferences(target_word_count=220, max_word_count=200)
+        )
+    assert len(model.requests) == 2
+    assert json.loads(model.requests[0][-1].content)["target_word_count"] == 200
+
+
+@pytest.mark.parametrize("count", [49, 3001, True, 100.5])
+def test_invalid_hard_maximum_is_rejected(count):
+    with pytest.raises(ValidationError):
+        UserPreferences(max_word_count=count)
+
+
+@pytest.mark.asyncio
+async def test_valid_short_draft_survives_invalid_correction():
+    from homily_agent.composition import length_warning
+
+    prefs = UserPreferences(target_word_count=1800)
+    model = Model(response(1408), "not json")
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", prefs)
+    assert len(model.requests) == 2
+    assert length_warning(homily, prefs) == {"target_word_count": 1800, "actual_word_count": 1408}
+
+
+@pytest.mark.asyncio
+async def test_best_valid_draft_respects_cap_even_if_correction_exceeds_it():
+    from homily_agent.composition import length_warning
+
+    prefs = UserPreferences(target_word_count=200, max_word_count=200)
+    model = Model(response(140), response(220))
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", prefs)
+    assert len(model.requests) == 2
+    assert length_warning(homily, prefs) == {"target_word_count": 200, "actual_word_count": 140}
+
+
+@pytest.mark.asyncio
+async def test_closer_draft_is_retained_when_both_miss_soft_target():
+    from homily_agent.composition import length_warning
+
+    prefs = UserPreferences(target_word_count=200)
+    model = Model(response(160), response(120))
+    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", prefs)
+    assert len(model.requests) == 2
+    assert length_warning(homily, prefs)["actual_word_count"] == 160

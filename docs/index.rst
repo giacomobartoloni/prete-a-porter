@@ -1,8 +1,8 @@
 ==================
-Prete-a-porter
+Prête-à-Porter
 ==================
 
-Welcome to Prete-a-porter documentation! This is a multi-agent AI system for generating homilies and retrieving liturgical information.
+Welcome to Prête-à-Porter documentation! This is a multi-agent AI system for generating homilies and retrieving liturgical information.
 
 .. toctree::
    :maxdepth: 2
@@ -19,7 +19,7 @@ Welcome to Prete-a-porter documentation! This is a multi-agent AI system for gen
 Introduction
 ============
 
-Prete-a-porter is a comprehensive homily generation and liturgical information retrieval system built with modern AI technologies. It supports multiple liturgical occasions (masses, marriages, baptisms, funerals) and provides multi-agent architecture for scalability.
+Prête-à-Porter is a comprehensive homily generation and liturgical information retrieval system built with modern AI technologies. This experimental case study supports multiple liturgical occasions (masses, marriages, baptisms, funerals) and provides multi-agent architecture for scalability.
 
 See `AGENTS.md <../AGENTS.md>`_ for the full agent architecture documentation.
 
@@ -29,7 +29,7 @@ Key Features
 - **Multi-Agent Architecture**: Modular agents for chat orchestration, liturgical data retrieval, and homily generation
 - **LLM Integration**: Support for Claude 3.5 Sonnet and Google Gemini
 - **WebSocket Communication**: Real-time chat interface over WebSocket
-- **Session Persistence**: SQLite-based session management
+- **Session Persistence**: chat-shell-owned history; SQLite liturgical caching
 - **Structured Logging**: JSON logging with correlation IDs and sensitive data filtering
 - **Error Handling**: Comprehensive error handling with Italian user messages
 - **RAG-Powered**: Retrieval-Augmented Generation for context-aware responses
@@ -43,7 +43,7 @@ Tech Stack
 - FastAPI (web framework)
 - LangGraph (agent orchestration)
 - LangChain (LLM integration)
-- SQLite (session persistence)
+- SQLite (liturgical caching)
 - structlog (structured logging)
 
 **Frontend**:
@@ -56,7 +56,6 @@ Tech Stack
 **Infrastructure**:
 
 - Docker & Docker Compose
-- Kubernetes-ready (Phase 7)
 
 Quick Start
 -----------

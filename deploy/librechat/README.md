@@ -50,6 +50,7 @@ without a config-validation error before merging. Do not run `latest`.
    ```bash
    docker compose --profile dev \
      -f docker-compose.yml \
+     -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
      -f deploy/librechat/docker-compose.librechat.yml \
      up -d --build librechat
    ```
@@ -119,8 +120,8 @@ this boundary.
 
 ```bash
 # 1. Compose parses and the new containers exist
-docker compose --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml config > /dev/null
-docker compose --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml ps
+docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/librechat/docker-compose.librechat.yml config > /dev/null
+docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/librechat/docker-compose.librechat.yml ps
 
 # 2. LibreChat started with a valid config (no zod schema error)
 docker logs librechat 2>&1 | tail -20
@@ -129,7 +130,7 @@ docker logs librechat 2>&1 | tail -20
 docker exec librechat node -e "fetch('http://chat-orchestrator:8000/v1/models',{headers:{Authorization:'Bearer '+process.env.ORCHESTRATOR_API_KEY}}).then(r=>r.text()).then(console.log)"
 
 # 4. One chat turn carries the identity headers
-docker compose logs chat-orchestrator | grep "Chat completion received"
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/librechat/docker-compose.librechat.yml logs chat-orchestrator | grep "Chat completion received"
 #    Look for conversation_id, user_id, stream=true, model=prete-a-porter
 ```
 
@@ -164,6 +165,7 @@ Full detail, including the reproduction commands, is in
 ```bash
 docker compose --profile dev \
   -f docker-compose.yml \
+  -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
   -f deploy/librechat/docker-compose.librechat.yml \
   stop librechat librechat-mongodb
 ```

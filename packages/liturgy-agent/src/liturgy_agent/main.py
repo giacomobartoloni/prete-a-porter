@@ -1,8 +1,7 @@
 """
 Main entry point for Liturgy Agent as an A2A (Agent-to-Agent) server.
 
-Implements the A2A Protocol using JSON-RPC 2.0 for communication.
-HTTP transport only (SSE streaming for real-time responses).
+Uses the official A2A 1.0 SDK over JSON-RPC HTTP.
 
 Usage:
     # Start HTTP server (default port 8001)
@@ -17,20 +16,18 @@ import sys
 import asyncio
 import argparse
 from datetime import datetime
-from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 import logging
 
 from .state import LiturgyAgentState
 from .graph import create_liturgy_agent_graph
 
-# Import A2A protocol
-try:
-    from a2a_protocol import create_server, AgentHandler, create_llm
-    HAS_A2A = True
-except ImportError:
-    HAS_A2A = False
-    logging.warning("A2A protocol not available")
+import uvicorn
+
+from prete_agent_support.tls import server_tls_options
+
+from prete_agent_support import create_llm
+from .sdk import LiturgyRequestError, create_liturgy_app
 
 
 # Configure logging
@@ -59,8 +56,8 @@ class LiturgyAgentHandler:
         Handle A2A method calls.
         
         Supported methods:
-        - liturgy_agent.get_readings: Get liturgical readings
-        - liturgy_agent.get_lectionary: Get lectionary options
+        - get_readings: Get liturgical readings
+        - get_lectionary: Get lectionary options
         
         Args:
             method: Agent method name
@@ -74,9 +71,9 @@ class LiturgyAgentHandler:
         """
         logger.info(f"Handling method: {method}")
         
-        if method == "liturgy_agent.get_readings":
+        if method == "get_readings":
             return await self._handle_get_readings(params)
-        elif method == "liturgy_agent.get_lectionary":
+        elif method == "get_lectionary":
             return await self._handle_get_lectionary(params)
         else:
             raise ValueError(f"Unknown method: {method}")
@@ -216,7 +213,7 @@ class LiturgyAgentHandler:
         try:
             lectionary_data = agent._load_lectionary(occasion)
             if lectionary_data is None:
-                raise ValueError(f"No lectionary data found for occasion: {occasion}")
+                raise LiturgyRequestError(f"No lectionary data found for occasion: {occasion}")
             occasion_data = lectionary_data.get(occasion, {})
             readings = occasion_data.get("general_readings", [])
             
@@ -226,7 +223,7 @@ class LiturgyAgentHandler:
                 "readings_count": len(readings)
             }
         except FileNotFoundError as e:
-            raise ValueError(f"No lectionary found for occasion: {occasion}") from e
+            raise LiturgyRequestError(f"No lectionary found for occasion: {occasion}") from e
     
     async def _execute_graph(self, state: LiturgyAgentState) -> Dict[str, Any]:
         """
@@ -277,46 +274,16 @@ class LiturgyAgentHandler:
         }
 
 
-def _get_contract_path() -> Optional[str]:
-    """Resolve contract path from env var or default relative path."""
-    env_path = os.getenv("AGENT_CONTRACT_PATH")
-    if env_path:
-        return env_path
-    default = Path(__file__).parent.parent.parent.parent.parent / "contracts" / "liturgy-agent-contract.json"
-    if default.exists():
-        return str(default)
-    logger.warning("Contract file not found via AGENT_CONTRACT_PATH or default path")
-    return None
-
-
-def _get_agent_url() -> Optional[str]:
-    """Resolve agent public URL from env var."""
-    return os.getenv("AGENT_URL")
-
-
-def _get_basic_auth_config() -> dict:
-    return {
-        "basic_auth_username": os.getenv("A2A_BASIC_AUTH_USERNAME"),
-        "basic_auth_password": os.getenv("A2A_BASIC_AUTH_PASSWORD"),
-    }
-
-
 async def serve_http(host: str = "0.0.0.0", port: int = 8001):
-    """Serve agent via HTTP."""
-    if not HAS_A2A:
-        logger.error("A2A protocol not available. Cannot start server.")
-        sys.exit(1)
-    
-    handler = LiturgyAgentHandler()
-    server = create_server(
-        handler=handler,
-        name="liturgy_agent",
-        contract_path=_get_contract_path(),
-        agent_url=_get_agent_url(),
-        **_get_basic_auth_config(),
+    """Serve the specialist over the official A2A SDK."""
+    agent_url = os.getenv("AGENT_URL") or f"http://localhost:{port}"
+    tls = server_tls_options(agent_url)
+    app = create_liturgy_app(
+        LiturgyAgentHandler(),
+        agent_url=agent_url,
     )
-    
-    await server.serve_http(host=host, port=port)
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, **tls))
+    await server.serve()
 
 
 def main():

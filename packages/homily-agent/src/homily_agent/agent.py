@@ -13,6 +13,7 @@ from .state import (
     GeneratedHomily,
 )
 from .generator import HomilyGenerator
+from .errors import HomilyOutputLimitError, InvalidHomilyOutputError
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class HomilyAgent:
             
         return updates
     
-    def generate_homily(self, state: HomilyAgentState) -> Dict[str, Any]:
+    async def generate_homily(self, state: HomilyAgentState) -> Dict[str, Any]:
         """
         Generate the homily based on liturgical data and preferences.
         
@@ -71,7 +72,7 @@ class HomilyAgent:
                 
             preferences = state.user_preferences or UserPreferences()
             
-            homily, sources = self.generator.generate(
+            homily, sources = await self.generator.generate(
                 liturgical_data=state.liturgical_data,
                 occasion=state.occasion,
                 preferences=preferences,
@@ -88,12 +89,14 @@ class HomilyAgent:
                 "theological_sources": sources
             }
             
+        except (HomilyOutputLimitError, InvalidHomilyOutputError):
+            raise
         except Exception as e:
             logger.error(f"Error generating homily: {e}")
             state.error = str(e)
             return {"error": str(e)}
     
-    def refine_homily(self, state: HomilyAgentState) -> Dict[str, Any]:
+    async def refine_homily(self, state: HomilyAgentState) -> Dict[str, Any]:
         """
         Refine an existing homily based on feedback.
         
@@ -112,7 +115,7 @@ class HomilyAgent:
             preferences = state.user_preferences or UserPreferences()
             
             if state.liturgical_data:
-                homily, sources = self.generator.generate(
+                homily, sources = await self.generator.generate(
                     liturgical_data=state.liturgical_data,
                     occasion=state.occasion,
                     preferences=preferences,
@@ -126,11 +129,13 @@ class HomilyAgent:
             else:
                 return {"error": "Cannot refine without liturgical data"}
                 
+        except (HomilyOutputLimitError, InvalidHomilyOutputError):
+            raise
         except Exception as e:
             logger.error(f"Error refining homily: {e}")
             return {"error": str(e)}
     
-    def adjust_tone(self, state: HomilyAgentState) -> Dict[str, Any]:
+    async def adjust_tone(self, state: HomilyAgentState) -> Dict[str, Any]:
         """
         Adjust the tone of an existing homily.
         
@@ -142,7 +147,7 @@ class HomilyAgent:
         """
         logger.info(f"Adjusting homily tone")
         
-        return self.refine_homily(state)
+        return await self.refine_homily(state)
     
     def validate_homily(self, state: HomilyAgentState) -> Dict[str, Any]:
         """

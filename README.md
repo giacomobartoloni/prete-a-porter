@@ -8,7 +8,7 @@ It is also a multi-agent A2A (Agent-to-Agent) system with a shared orchestration
 
 This project started as a way to force a conversation about architecture instead of just wiring up APIs. If you go through the code, here is what you will run into:
 
-**How to design an inter-agent protocol from scratch.** The A2A layer implements JSON-RPC 2.0 over HTTP. Client, server, transport — a few hundred lines, no framework abstraction hiding the details. Request IDs, error codes, retry logic, what happens when one service is down but the others are not.
+**How to design an inter-agent protocol, then adopt a standard implementation.** The original educational JSON-RPC stack remains in Git history. The current migration uses the official A2A 1.0 Python SDK for wire models, transport, client and server, keeping only application-specific policies and domain contracts. See [ADR-011](docs/adr/0011-official-a2a-sdk.md).
 
 **Three LangGraph patterns in one repo.** The chat orchestrator runs a ReAct loop — call the LLM, pick a tool, execute, repeat. The liturgy agent is a linear pipeline — parse, fetch, format, done. The homily agent uses intent routing — same entry point dispatches to generate, refine, or adjust-tone depending on what the request says. Same library, three different state machine shapes, comparable side by side.
 
@@ -40,12 +40,14 @@ Local development / rollback clients (--profile dev)
                                       Chat Orchestrator :8000
 ```
 
-`docker compose up -d --build` starts prete-chat as the production UI. Caddy
+The default Compose topology starts prete-chat as the production UI. Caddy
 routes `chat.prete-a-porter.dev` to it; direct local access is available at
-`http://localhost:3000`. OpenWebUI, LibreChat, and the legacy Next.js frontend
-are local development or rollback clients with separate data stores. The
-orchestrator core is **stateless**: callers supply conversation history and no
-checkpointer exists.
+`http://localhost:3000`. The base Compose file uses HTTP between agents for
+local and CI use. Production A2A traffic requires the consolidated TLS overlay
+described in the [deployment runbook](deploy/chainlit/README.md). OpenWebUI,
+LibreChat, and the legacy Next.js frontend remain local development or rollback
+clients with separate data stores. The orchestrator core is **stateless**:
+callers supply conversation history and no checkpointer exists.
 
 ## Prerequisites
 
@@ -66,8 +68,11 @@ cp .env.example .env
 # 3. Create the persistent data directory
 mkdir -p data
 
-# 4. Start the default production stack
-docker compose up -d --build
+# 4. Start the production stack after provisioning A2A_TLS_DIR as documented
+docker compose \
+  -f docker-compose.yml \
+  -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  up -d --build
 
 # 5. Check readiness of the production UI (and API for alternative clients)
 curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://localhost:3000/health
@@ -89,6 +94,7 @@ uses `http://localhost:3000`.
 | `OPENAI_BASE_URL`, `OPENAI_MODEL_NAME` | Only when using `OPENAI_API_KEY`, including OpenAI-compatible providers. The model name must exist in that provider's catalogue. |
 | `ORCHESTRATOR_API_KEY` | Bearer key required for `/v1/*`; leaving it unset is a deployment misconfiguration and authenticated requests fail loudly. |
 | `A2A_BASIC_AUTH_USERNAME` / `_PASSWORD` | Inter-agent HTTP Basic Auth. |
+| `A2A_TLS_DIR` | Absolute directory containing the CA and specialist certificates for production A2A HTTPS. |
 | `PRETE_CHAT_DB_PASSWORD` | Password for prete-chat's PostgreSQL database. |
 | `CHAINLIT_AUTH_SECRET` | Signs prete-chat session cookies; generate a random value. |
 
@@ -134,17 +140,21 @@ the default production stack running, Caddy continues to route
 For OpenWebUI (`3001`) and the legacy Next.js frontend (`3003`), run:
 
 ```bash
-docker compose --profile dev up -d --build frontend openwebui
+docker compose --profile dev \
+  -f docker-compose.yml \
+  -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  up -d --build frontend openwebui
 ```
 
 This starts these two local clients and their dependencies. A2A Inspector has a
-separate image build and start command in the section below.
+separate `debug` profile, image build, and start command in the section below.
 
 For LibreChat, add its `dev` profile overlay:
 
 ```bash
 docker compose --profile dev \
   -f docker-compose.yml \
+  -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
   -f deploy/librechat/docker-compose.librechat.yml \
   up -d --build librechat
 ```
@@ -162,7 +172,10 @@ their separate persistence. The native UI remains at `http://localhost:3000`.
 ### Stopping
 
 ```bash
-docker compose down          # stop services and retain persistent data
+docker compose \
+  -f docker-compose.yml \
+  -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  down                         # stop services and retain persistent data
 ```
 
 Chainlit owns new production accounts and conversation history in PostgreSQL.
@@ -198,13 +211,13 @@ OpenWebUI needs one manual step on first run: create the admin account, then sel
 |---|---|---|---|
 | prete-chat | 127.0.0.1:3000 → 8000 | Production Chainlit UI | `packages/prete-chat/Dockerfile` |
 | prete-chat-db | internal only | Chainlit users and conversation history | `postgres:17.6-alpine` |
-| openwebui | 127.0.0.1:3001 → 8080 | OpenWebUI local client (`dev` profile) | `ghcr.io/open-webui/open-webui:v0.11.4` |
+| openwebui | 127.0.0.1:3001 → 8080 | OpenWebUI local client (`dev` profile) | `ghcr.io/open-webui/open-webui:v0.13.0` |
 | frontend | 127.0.0.1:3003 → 3000 | Legacy Next.js client (`dev` profile) | `frontend/Dockerfile` |
 | chat-orchestrator | 8000 | WebSocket + OpenAI-compatible API, A2A coordinator | `packages/chat-orchestrator/Dockerfile` |
 | liturgy-agent | 8001 | Liturgical data retrieval | `packages/liturgy-agent/Dockerfile` |
 | homily-agent | 8002 | Homily generation (RAG) | `packages/homily-agent/Dockerfile` |
 | caddy | 80, 443 | TLS reverse proxy (production) | `caddy:2-alpine` |
-| a2a-inspector | 8080 | A2A debug tool (`dev` profile; build separately) | External |
+| a2a-inspector | 8080 | Optional A2A debug tool (`debug` profile; build separately) | External |
 
 ### Optional overlay services
 
@@ -269,50 +282,46 @@ so both ingestion and retrieval use the same embedding function.
 
 ## Testing A2A Protocol
 
-Export the same complete `A2A_BASIC_AUTH_USERNAME` / `A2A_BASIC_AUTH_PASSWORD`
-pair used by the agents. `/health` is public; `/`, `/message:send`, task routes
-and the Agent Card require Basic Auth.
+Export the complete `A2A_BASIC_AUTH_USERNAME` / `A2A_BASIC_AUTH_PASSWORD` pair.
+These examples target local development; production A2A requires HTTPS with
+verified server certificates. Use the [TLS Compose overlay](deploy/a2a-tls/README.md)
+and review [ADR-011](docs/adr/0011-official-a2a-sdk.md) before release.
 
 ```bash
-# Ping liturgy agent
-curl -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" -X POST http://localhost:8001/ \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc": "2.0", "id": "1", "method": "agent.ping", "params": {}}'
+curl -fsS http://localhost:8001/health
+curl -fsS http://localhost:8002/health
+curl -fsS -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" \
+  http://localhost:8001/.well-known/agent-card.json
 
-# Ping homily agent
-curl -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" -X POST http://localhost:8002/ \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc": "2.0", "id": "1", "method": "agent.ping", "params": {}}'
-
-# Get liturgical readings
-curl -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" -X POST http://localhost:8001/ \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc": "2.0", "id": "1", "method": "liturgy_agent.get_readings", "params": {"occasion": "mass"}}'
+curl -fsS -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" \
+  -H 'Content-Type: application/json' -H 'A2A-Version: 1.0' \
+  http://localhost:8001/ \
+  -d '{"jsonrpc":"2.0","id":"readings-1","method":"SendMessage","params":{"message":{"messageId":"message-1","role":"ROLE_USER","parts":[{"data":{"operation":"get_readings","occasion":"mass","date":"2026-10-11"}}]}}}'
 ```
 
-## A2A Inspector
+The response contains a native structured object in
+`result.message.parts[0].data`. See [the fixture-backed contract workflow](contracts/README.md)
+for independent raw JSON-RPC consumers and the real supervisor SDK client smoke
+against both agents. A host SDK client must use the exact advertised URL; the
+Docker internal service name is not interchangeable with localhost.
 
-A web-based debug tool for A2A agents in the `dev` profile. Its Compose
+## Optional A2A Inspector
+
+The upstream [A2A Inspector](https://github.com/a2aproject/a2a-inspector)
+is an optional external debug tool, not required for normal startup. Its current
+A2A 1.0/auth compatibility has not been verified by this migration. The Compose
 service has no build instruction, so build its image separately before starting
-it. With the default stack running, use the
-[upstream repo](https://github.com/a2aproject/a2a-inspector) from the repository
+it. With the default stack running, use the upstream repository from the project
 root:
 
 ```bash
 git clone https://github.com/a2aproject/a2a-inspector.git ../a2a-inspector
 (cd ../a2a-inspector && docker build -t a2a-inspector .)
-docker compose --profile dev up -d a2a-inspector
+docker compose --profile debug up -d a2a-inspector
 ```
 
-Access at **http://localhost:8080**, then enter an agent URL
-(e.g., `http://liturgy-agent:8001`).
-
-Entering a URL alone does not authenticate the protected Agent Card or A2A
-routes. This repository does not configure or verify authenticated Inspector
-connections; use the authenticated curl examples above. An Inspector-compatible
-unauthenticated agent is a separate development/debug process with both
-credentials absent and `A2A_ALLOW_UNAUTHENTICATED=true`; keep the Compose agents
-protected.
+Do not disable service authentication or certificate verification to make the
+Inspector work. Prefer the verified fixture-backed SDK/curl paths above.
 
 ## Local Development (without Docker)
 
@@ -344,11 +353,11 @@ follow the [all-host fixture contract workflow](contracts/README.md#deterministi
 # View logs
 docker compose logs -f
 
-# Rebuild after code changes
-docker compose up --build
+# Rebuild the production stack after code changes
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml up --build
 
 # Stop (keep data)
-docker compose down
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml down
 ```
 
 Full cleanup is intentionally omitted here because `docker compose down -v --rmi all`

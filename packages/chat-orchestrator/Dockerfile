@@ -15,12 +15,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Stage 1: Copy dependency files FIRST (for layer caching)
-COPY packages/a2a-protocol/pyproject.toml /app/packages/a2a-protocol/
+COPY packages/prete-agent-support/pyproject.toml /app/packages/prete-agent-support/
 COPY packages/chat-orchestrator/pyproject.toml /app/packages/chat-orchestrator/
 COPY packages/chat-orchestrator/uv.lock /app/packages/chat-orchestrator/
 
-# Stage 2: Copy local dependency source (a2a-protocol needed for build)
-COPY packages/a2a-protocol /app/packages/a2a-protocol
+# Stage 2: Copy local dependency source (prete-agent-support needed for build)
+COPY packages/prete-agent-support /app/packages/prete-agent-support
 
 # Stage 3: Set working directory to chat-orchestrator
 WORKDIR /app/packages/chat-orchestrator

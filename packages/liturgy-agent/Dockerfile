@@ -15,13 +15,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Stage 1: Copy dependency files FIRST (for layer caching)
-# Copy a2a-protocol fully (local dependency needs source)
-COPY packages/a2a-protocol /app/packages/a2a-protocol
+# Copy prete-agent-support fully (local dependency needs source)
+COPY packages/prete-agent-support /app/packages/prete-agent-support
 COPY packages/liturgy-agent/pyproject.toml /app/packages/liturgy-agent/
 COPY packages/liturgy-agent/uv.lock /app/packages/liturgy-agent/
-
-# Copy contract file for runtime agent metadata
-COPY contracts/liturgy-agent-contract.json /app/contracts/liturgy-agent-contract.json
 
 # Stage 2: Set working directory to liturgy-agent
 WORKDIR /app/packages/liturgy-agent
@@ -39,9 +36,9 @@ RUN uv sync --frozen
 EXPOSE 8001
 
 # Health check for HTTP endpoint
-# Uses JSON-RPC 2.0 ping method with uv run to access venv
+# Public health endpoint; no credentials required.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD uv run python -c "import httpx; r = httpx.post('http://localhost:8001/a2a', json={'jsonrpc': '2.0', 'id': 'health', 'method': 'agent.ping', 'params': {}}, timeout=5.0); exit(0 if r.status_code == 200 and r.json().get('result', {}).get('status') == 'pong' else 1)"
+    CMD uv run python -c "import httpx; r = httpx.get('http://localhost:8001/health', timeout=5.0); exit(0 if r.status_code == 200 else 1)"
 
 # Set entry point for HTTP server
 ENTRYPOINT ["uv", "run", "python", "-m", "liturgy_agent.main", "--port", "8001"]

@@ -23,6 +23,7 @@ jobs:
         run: |
           docker compose --project-name pr10-compose-ci --env-file .env.example config --no-env-resolution --format json > /tmp/compose-default.json
           docker compose --project-name pr10-compose-ci --env-file .env.example --profile dev config --no-env-resolution --format json > /tmp/compose-dev.json
+          docker compose --project-name pr10-compose-ci --env-file .env.example --profile debug config --no-env-resolution --format json > /tmp/compose-debug.json
           docker compose --project-name pr10-compose-ci --env-file .env.example --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml config --no-env-resolution --format json > /tmp/compose-librechat.json
       - name: Verify default and development service boundaries
         run: |
@@ -68,11 +69,38 @@ jobs:
           assert dev["frontend"]["environment"]["AUTH_URL"] == "http://localhost:3003"
           assert dev["frontend"]["environment"]["WS_URL"] == "ws://localhost:8000/ws/chat"
           assert "http://localhost:3003" in dev["chat-orchestrator"]["environment"]["CORS_ORIGINS"].split(",")
-          assert dev["openwebui"]["image"].endswith(":v0.11.4")
-          assert "a2a-inspector" in dev
+          openwebui = dev["openwebui"]
+          assert openwebui["image"].endswith(":v0.13.0")
+          openwebui_env = openwebui["environment"]
+          assert openwebui_env["OPENAI_API_BASE_URL"] == "http://chat-orchestrator:8000/v1"
+          assert openwebui_env["ENABLE_FORWARD_USER_INFO_HEADERS"] == "True"
+          connection = json.loads(openwebui_env["OPENAI_API_CONFIGS"])
+          assert connection["prete-a-porter"]["headers"]["X-OpenWebUI-Chat-Id"] == "{{CHAT_ID}}"
+          assert all(
+              openwebui_env[key] == "False"
+              for key in (
+                  "ENABLE_TITLE_GENERATION",
+                  "ENABLE_TAGS_GENERATION",
+                  "ENABLE_FOLLOW_UP_GENERATION",
+                  "ENABLE_AUTOCOMPLETE_GENERATION",
+                  "ENABLE_RETRIEVAL_QUERY_GENERATION",
+                  "ENABLE_SEARCH_QUERY_GENERATION",
+                  "ENABLE_IMAGE_PROMPT_GENERATION",
+                  "ENABLE_CONTEXT_COMPACTION",
+              )
+          )
+          assert isinstance(json.loads(openwebui_env["DEFAULT_INTERFACE_SETTINGS"]), dict)
+          assert "a2a-inspector" not in dev
           assert "a2a-inspector" not in dev["frontend"].get("depends_on", {})
           assert "a2a-inspector" not in dev["openwebui"].get("depends_on", {})
           assert {"frontend-db", "openwebui_data"} <= set(dev_model["volumes"])
+
+          debug_model = model("debug")
+          debug = debug_model["services"]
+          assert set(debug) == set(services) | {"a2a-inspector"}
+          port(debug, "a2a-inspector", 8080, 8080)
+          assert "a2a-inspector" not in debug["prete-chat"].get("depends_on", {})
+          assert "a2a-inspector" not in debug["chat-orchestrator"].get("depends_on", {})
 
           librechat_model = model("librechat")
           assert librechat_model["name"] == "pr10-compose-ci"
@@ -92,7 +120,7 @@ jobs:
           assert {"prete-chat-data", "prete-chat-db-data", "openwebui_data",
                   "frontend-db", "caddy_data", "caddy_config", "librechat_mongo_data",
                   "librechat_uploads", "librechat_images", "librechat_logs"} <= all_declared_volumes
-          for compose_model in (default, dev_model, librechat_model):
+          for compose_model in (default, dev_model, debug_model, librechat_model):
               for volume, definition in compose_model["volumes"].items():
                   assert definition["name"] == f"{compose_model['name']}_{volume}"
           PY

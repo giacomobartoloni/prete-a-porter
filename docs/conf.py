@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, os.path.abspath('../packages/chat-orchestrator/src'))
 sys.path.insert(0, os.path.abspath('../packages/liturgy-agent/src'))
 sys.path.insert(0, os.path.abspath('../packages/homily-agent/src'))
-sys.path.insert(0, os.path.abspath('../packages/a2a-protocol/src'))
+sys.path.insert(0, os.path.abspath('../packages/prete-agent-support/src'))
 
 project = 'Prete-a-porter'
 copyright = '2026, Development Team'

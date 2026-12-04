@@ -4,7 +4,7 @@ import types
 
 import pytest
 
-from a2a_protocol.llm import LLMNotConfiguredError, create_llm
+from prete_agent_support.llm import LLMNotConfiguredError, create_llm
 
 
 LLM_ENV_VARS = [

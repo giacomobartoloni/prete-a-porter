@@ -13,12 +13,12 @@ dependencies = [
     "asyncpg>=0.30",
     "bcrypt>=4.1",
     "chat-orchestrator",
-    "a2a-protocol",
+    "prete-agent-support",
 ]
 
 [tool.uv.sources]
 chat-orchestrator = { path = "../chat-orchestrator", editable = true }
-a2a-protocol = { path = "../a2a-protocol", editable = true }
+prete-agent-support = { path = "../prete-agent-support", editable = true }
 
 [project.optional-dependencies]
 dev = [

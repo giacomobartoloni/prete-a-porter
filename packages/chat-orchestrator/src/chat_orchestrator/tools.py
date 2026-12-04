@@ -19,9 +19,10 @@ from langchain_core.tools import tool
 logger = logging.getLogger(__name__)
 
 
-def _parse_llm_json(text: str) -> dict:
+def _parse_llm_json(text: str, *, field_name: str) -> dict:
     """Parse JSON string from LLM, handling single quotes via ast.literal_eval."""
     if not text or not text.strip():
+        logger.warning("Missing LLM JSON for %s, returning empty dict", field_name)
         return {}
     text = text.strip()
     try:
@@ -35,8 +36,154 @@ def _parse_llm_json(text: str) -> dict:
             return result
     except (ValueError, SyntaxError, MemoryError):
         pass
-    logger.warning("Failed to parse LLM JSON, returning empty dict")
+    logger.warning("Failed to parse LLM JSON for %s, returning empty dict", field_name)
     return {}
+
+
+def _apply_spoken_duration(preferences: dict, *, source_text: str | None = None) -> dict:
+    """Use a clearly global word count or homily duration as the target length."""
+    updated = dict(preferences)
+    instructions = source_text if source_text is not None else updated.get("instructions")
+    if not isinstance(instructions, str):
+        return updated
+
+    constraints = _explicit_word_constraints(instructions)
+    if constraints:
+        maximum = constraints.get("max_word_count")
+        count = constraints.get("target_word_count", maximum)
+        if count is not None and 50 <= count <= 3000:
+            updated["target_word_count"] = count
+        if maximum is not None:
+            # Keep even an out-of-range explicit cap so domain validation rejects
+            # it instead of silently generating more words than requested.
+            updated["max_word_count"] = maximum
+        elif source_text is not None:
+            updated.pop("max_word_count", None)
+        return updated
+
+    minutes = _explicit_homily_duration(instructions)
+    if minutes is not None and 50 / 120 <= minutes <= 3000 / 120:
+        updated["target_word_count"] = round(minutes * 120)
+        if source_text is not None:
+            updated.pop("max_word_count", None)
+    return updated
+
+
+_COUNT = r"(\d{1,3}(?:[.,]\d{3})|\d{1,4})"
+_WORD_UNIT = r"(?:parole|words)\b"
+_SUBPART_REQUEST_TEXT = (
+    r"(?:preghiera|prayer|introduzione|introduction|conclusione|conclusion|sezione|section|"
+    r"paragrafo|paragraph|citazione|citazioni|citation|citations|quote|quotes|esempio|example|"
+    r"parabola|parable|metafora|metaphor|riflessione|reflection|applicazione|application)"
+)
+_SUBPART_REQUEST = re.compile(rf"\b{_SUBPART_REQUEST_TEXT}\b", re.IGNORECASE)
+_STRUCTURAL_SUBPART_REQUEST = re.compile(
+    r"\b(?:preghiera|prayer|introduzione|introduction|conclusione|conclusion|sezione|section|"
+    r"paragrafo|paragraph|citazione|citazioni|citation|citations|quote|quotes)\b",
+    re.IGNORECASE,
+)
+_HOMILY_REQUEST = re.compile(r"\b(?:omelia|homily)\b", re.IGNORECASE)
+
+
+def _word_count_value(value: str) -> int:
+    return int(re.sub(r"[.,]", "", value))
+
+
+def _explicit_word_constraints(text: str) -> dict[str, int]:
+    """Extract global targets and hard maxima, excluding subpart constraints."""
+    constraints: dict[str, int] = {}
+    clauses = re.split(r"(?<!\d)[,;.!?]|[,;.!?](?!\d)", text)
+    for clause in clauses:
+        if not clause.strip():
+            continue
+        patterns = (
+            rf"\b(?:massimo|al massimo|max(?:imum)?|non oltre|no more than|senza superare|non superare)\s+(?:di\s*)?{_COUNT}\s*{_WORD_UNIT}",
+            rf"\b(?:{_COUNT})\s*{_WORD_UNIT}\s+(?:totali|in totale|total)\b",
+            rf"\b(?:omelia|homily)\b\s+(?:per\s+(?:i\s+|the\s+)?(?:bambini|children|kids|ragazzi|youth|adulti|adults)\s+)?(?:di|da|in|of)?\s*{_COUNT}\s*{_WORD_UNIT}",
+        )
+        for index, pattern in enumerate(patterns):
+            for match in re.finditer(pattern, clause, re.IGNORECASE):
+                if _is_subpart_word_constraint(clause, match.start(), match.end()):
+                    continue
+                count = _word_count_value(match.group(1))
+                if index == 0:
+                    constraints["max_word_count"] = min(count, constraints.get("max_word_count", count))
+                else:
+                    constraints.setdefault("target_word_count", count)
+
+    # A bare count is global when it follows a homily duration as its own clause.
+    for previous, clause in zip(clauses, clauses[1:]):
+        if not _HOMILY_DURATION_RE.search(previous):
+            continue
+        match = re.fullmatch(rf"\s*{_COUNT}\s*{_WORD_UNIT}\s*", clause, re.IGNORECASE)
+        if match:
+            constraints.setdefault("target_word_count", _word_count_value(match.group(1)))
+    return constraints
+
+
+def _is_subpart_word_constraint(clause: str, start: int, end: int) -> bool:
+    """Exclude a count scoped to a named homily part while keeping later global limits."""
+    before = clause[:start]
+    after = clause[end:]
+    previous_subparts = list(_SUBPART_REQUEST.finditer(before))
+    previous_homilies = list(_HOMILY_REQUEST.finditer(before))
+    if previous_subparts and (
+        not previous_homilies or previous_subparts[-1].start() > previous_homilies[-1].start()
+    ):
+        subpart = previous_subparts[-1]
+        connector = before[subpart.end() :]
+        connector_words = re.findall(r"\b[\w'-]+\b", connector.casefold())
+        local_link = re.search(
+            r"\b(?:di|da|con|per|for|of|with|usa|use|dedica|dedicate|al|alla|ai|alle|"
+            r"massimo|max|maximum)\s*$",
+            connector,
+            re.I,
+        )
+        local_prefix = re.search(
+            r"\b(?:per|for|in|to)\s+(?:(?:il|lo|la|l['’]|the|a|an)\s*)?$",
+            before[: subpart.start()],
+            re.I,
+        )
+        global_bound = re.match(
+            r"\s*(?:senza\s+superare|non\s+superare|non\s+oltre|no\s+more\s+than)\b",
+            clause[start:],
+            re.I,
+        )
+        explicit_section = _STRUCTURAL_SUBPART_REQUEST.fullmatch(subpart.group())
+        if len(connector_words) <= 8 and not {"omelia", "homily", "parole", "words"}.intersection(
+            connector_words
+        ) and not re.search(r"\d", connector) and (
+            local_prefix or ((not connector_words or local_link) and (not global_bound or explicit_section))
+        ):
+            return True
+
+    scope_after = re.match(
+        rf"\s*(?:(?:soltanto|solo|only)\s+)?"
+        rf"(?:(?:in\s+totale|in\s+total|totale|totali|total|overall|complessiv[ei])\s+)?"
+        rf"(?:(?:per|for|in|within|of|to|nel|nella|nei|nelle|del|della|delle|dei|al|alla|ai|alle)\s+|"
+        rf"(?:all|nell)['’])"
+        rf"(?:(?:il|lo|la|l['’]|the|a|an)\s*)?"
+        rf"(?:(?:sola|solo|only|finale|final)\s+)?{_SUBPART_REQUEST_TEXT}\b",
+        after,
+        re.IGNORECASE,
+    )
+    return scope_after is not None
+
+
+_HOMILY_DURATION_RE = re.compile(
+    r"\b(?:omelia|homily)\b\s+(?:per\s+(?:i\s+|the\s+)?(?:bambini|children|kids|ragazzi|youth|adulti|adults)\s+)?(?:di|da|of)?\s*(\d+(?:[.,]\d+)?)\s*(?:minuto|minuti|minute|minutes|min)\b"
+    r"|\b(\d+(?:[.,]\d+)?)\s*-?\s*(?:minuto|minuti|minute|minutes|min)\s+(?:per\s+(?:i\s+|the\s+)?(?:bambini|children|kids|ragazzi|youth|adulti|adults)\s+)?(?:omelia|homily)\b",
+    re.IGNORECASE,
+)
+
+
+def _explicit_homily_duration(text: str) -> float | None:
+    """Parse only durations attached directly to an omelia/homily request."""
+    match = _HOMILY_DURATION_RE.search(text)
+    if not match:
+        return None
+    raw = next(group for group in match.groups() if group is not None)
+    return float(raw.replace(",", "."))
 
 
 _READING_KEYS = [("first_reading", "First"), ("psalm", "Psalm"), ("second_reading", "Second"), ("gospel", "Gospel")]
@@ -302,9 +449,15 @@ async def _with_full_reading_texts(mapped: dict, occasion: str) -> dict:
         return mapped
 
     try:
-        fresh = _map_liturgical_data(
-            await request_liturgical_data(occasion, mapped["date"])
-        )
+        result = await request_liturgical_data(occasion, mapped["date"])
+        if result.get("error") or result.get("status") == "error":
+            return mapped
+        fresh = _map_liturgical_data(result)
+        if occasion == "mass" and not any(key in mapped for key, _ in _READING_KEYS):
+            # Date-only recovery must use the exact complete successful retrieval.
+            if result.get("status") != "success" or fresh.get("date") != mapped["date"]:
+                return mapped
+            return fresh if _required_readings_complete(fresh, occasion) else mapped
     except Exception as e:
         logger.warning(f"Could not re-fetch readings to fill missing texts: {e}")
         return mapped
@@ -411,42 +564,6 @@ def calculate_date(query: str) -> str:
     return f"Could not parse date query: '{query}'. Today is {now.strftime('%A, %B %d, %Y')}."
 
 
-def _get_auth_config() -> Dict[str, Any]:
-    return {
-        "auth_username": os.environ.get("A2A_BASIC_AUTH_USERNAME"),
-        "auth_password": os.environ.get("A2A_BASIC_AUTH_PASSWORD"),
-    }
-
-
-def _get_liturgy_transport_config() -> Dict[str, Any]:
-    """
-    Get A2A transport configuration for liturgy agent from environment.
-    
-    Returns:
-        Dictionary with agent_url for HTTP transport
-    """
-    config = {
-        "agent_url": os.environ.get("A2A_LITURGY_URL", "http://localhost:8001")
-    }
-    config.update(_get_auth_config())
-    return config
-
-
-def _get_homily_transport_config() -> Dict[str, Any]:
-    """
-    Get A2A transport configuration for homily agent from environment.
-    
-    Returns:
-        Dictionary with agent_url for HTTP transport
-    """
-    config = {
-        "agent_url": os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
-        "retries": 1,
-    }
-    config.update(_get_auth_config())
-    return config
-
-
 def _today_iso() -> str:
     """Get current date in YYYY-MM-DD format."""
     return datetime.now().strftime("%Y-%m-%d")
@@ -529,6 +646,38 @@ def _normalize_date(date_str: Optional[str]) -> Optional[str]:
     return date_str
 
 
+def _integral_field(value: Any, *, minimum: int) -> int:
+    """Protobuf Value uses doubles; accept only actual integral numbers."""
+    if type(value) is int:
+        number = value
+    elif type(value) is float and value.is_integer():
+        number = int(value)
+    else:
+        raise ValueError("Invalid integral field in liturgy result")
+    if number < minimum:
+        raise ValueError("Invalid integral field in liturgy result")
+    return number
+
+
+def _validate_ritual_collection(data: Any, occasion: str) -> int:
+    """Check the ritual result and restore its integer IDs at the tool boundary."""
+    if not isinstance(data, dict) or set(data) != {occasion}:
+        raise ValueError("Liturgy agent returned an invalid ritual collection")
+    collection = data[occasion]
+    if not isinstance(collection, dict) or not _nonblank_string(collection.get("occasion_name")):
+        raise ValueError("Liturgy agent returned an invalid ritual collection")
+    readings = collection.get("general_readings")
+    if not isinstance(readings, list):
+        raise ValueError("Liturgy agent returned an invalid ritual collection")
+    for reading in readings:
+        if not _reading_fields_complete(reading) or not all(
+            _nonblank_string(reading.get(field)) for field in ("type", "theme")
+        ):
+            raise ValueError("Liturgy agent returned an incomplete ritual reading")
+        reading["id"] = _integral_field(reading.get("id"), minimum=1)
+    return len(readings)
+
+
 async def request_liturgical_data(
     occasion: str,
     date: Optional[str] = None
@@ -557,19 +706,37 @@ async def request_liturgical_data(
         ... )
         >>> print(data["readings"]["gospel"]["reference"])
     """
-    from a2a_protocol import a2a_client
+    from chat_orchestrator.remote_agents import request_agent
 
-    config = _get_liturgy_transport_config()
-    normalized_date = _normalize_date(date)
-    logger.info(f"Requesting liturgical data: occasion={occasion}, date={normalized_date}")
-
-    async with a2a_client(**config) as client:
-        result = await client.call_agent_method(
-            method="liturgy_agent.get_readings",
-            params={"occasion": occasion, "date": normalized_date or _today_iso()},
-            timeout=60.0,
-        )
-        return result
+    requested_date = _normalize_date(date) or _today_iso()
+    logger.info(f"Requesting liturgical data: occasion={occasion}, date={requested_date}")
+    result = await request_agent(
+        os.environ.get("A2A_LITURGY_URL", "http://localhost:8001"),
+        {"operation": "get_readings", "occasion": occasion, "date": requested_date},
+        timeout=60.0,
+    )
+    if result["status"] == "success":
+        data = result.get("data")
+        if not isinstance(data, dict):
+            raise ValueError("Liturgy agent returned no structured readings")
+        canonical = canonicalize_occasion(occasion)
+        if canonical != "mass":
+            if result.get("source") != "lectionary":
+                raise ValueError("Liturgy agent returned an invalid ritual source")
+            _validate_ritual_collection(data, canonical)
+        else:
+            mapped = _map_liturgical_data(result)
+            resolve_request_occasion(canonical, *_explicit_occasions_from_payload(result))
+            metadata = data.get("metadata")
+            if (
+                mapped.get("date") != requested_date
+                or (isinstance(metadata, dict) and metadata.get("date", requested_date) != requested_date)
+                or not _required_readings_complete(mapped)
+                or (datetime.fromisoformat(requested_date).weekday() == 6
+                    and not _reading_fields_complete(mapped.get("second_reading")))
+            ):
+                raise ValueError("Liturgy agent returned incomplete or mismatched readings")
+    return result
 
 
 async def get_lectionary_options(occasion: str) -> Dict[str, Any]:
@@ -585,18 +752,23 @@ async def get_lectionary_options(occasion: str) -> Dict[str, Any]:
     Raises:
         RuntimeError: If A2A communication fails
     """
-    from a2a_protocol import a2a_client
+    from chat_orchestrator.remote_agents import request_agent
 
-    config = _get_liturgy_transport_config()
     logger.info(f"Requesting lectionary options: occasion={occasion}")
-
-    async with a2a_client(**config) as client:
-        result = await client.call_agent_method(
-            method="liturgy_agent.get_lectionary",
-            params={"occasion": occasion},
-            timeout=60.0,
-        )
-        return result
+    result = await request_agent(
+        os.environ.get("A2A_LITURGY_URL", "http://localhost:8001"),
+        {"operation": "get_lectionary", "occasion": occasion},
+        timeout=60.0,
+    )
+    if result["status"] == "success":
+        if result.get("occasion") != occasion:
+            raise ValueError("Liturgy agent returned an invalid lectionary")
+        actual_count = _validate_ritual_collection(result.get("lectionary"), occasion)
+        if _integral_field(result.get("readings_count"), minimum=0) != actual_count:
+            raise ValueError("Liturgy agent returned an inconsistent readings count")
+        result["readings_count"] = actual_count
+        return {key: value for key, value in result.items() if key != "status"}
+    return result
 
 
 # ========== SYNCHRONOUS WRAPPERS FOR LANGCHAIN TOOLS ==========
@@ -652,6 +824,14 @@ async def get_liturgical_lectionary(occasion: str) -> Dict[str, Any]:
 
 # ========== HOMILY AGENT TOOLS ==========
 
+def _with_retrieval_evidence(result: dict, readings: dict, recovered_all: bool) -> dict:
+    """Attach local recovery evidence only; never trust an upstream field of that name."""
+    result = {key: value for key, value in result.items() if key != "_retrieved_readings"}
+    if recovered_all and result.get("status") == "success":
+        result["_retrieved_readings"] = readings
+    return result
+
+
 async def request_homily_generation(
     liturgical_data: Dict[str, Any],
     occasion: str,
@@ -674,9 +854,7 @@ async def request_homily_generation(
     Raises:
         RuntimeError: If A2A communication fails
     """
-    from a2a_protocol import a2a_client
-
-    config = _get_homily_transport_config()
+    from chat_orchestrator.remote_agents import request_homily
     raw_occasions = _explicit_occasions_from_payload(liturgical_data or {})
     try:
         occasion = resolve_request_occasion(occasion, *raw_occasions)
@@ -695,26 +873,32 @@ async def request_homily_generation(
     if isinstance(mapped.get("metadata"), dict):
         mapped["metadata"] = dict(mapped["metadata"])
         mapped["metadata"]["occasion"] = occasion
+    recovered_all = occasion == "mass" and not any(key in mapped for key, _ in _READING_KEYS)
     mapped = await _with_full_reading_texts(mapped, occasion)
     if not _required_readings_complete(mapped, occasion):
+        missing_readings = [
+            key for key in _required_reading_keys(mapped, occasion)
+            if not _reading_fields_complete(mapped.get(key))
+        ]
         logger.error(
-            "Incomplete liturgical data for homily generation: keys=%s",
+            "Incomplete liturgical data for homily generation: keys=%s missing_readings=%s",
             sorted(mapped.keys()),
+            missing_readings,
         )
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
 
     mapped.pop("_sunday_or_weekday", None)
-    async with a2a_client(**config) as client:
-        result = await client.call_agent_method(
-            method="homily.generate",
-            params={
-                "liturgical_data": mapped,
-                "occasion": occasion,
-                "preferences": preferences or {},
-            },
-            timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
-        )
-        return result
+    result = await request_homily(
+        os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
+        {"operation": "generate",
+            "liturgical_data": mapped,
+            "occasion": occasion,
+            "preferences": preferences or {},
+        },
+        timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
+    )
+    return _with_retrieval_evidence(result, mapped, recovered_all)
+
 
 
 async def request_homily_refinement(
@@ -735,9 +919,7 @@ async def request_homily_refinement(
     Returns:
         Dictionary with refined homily
     """
-    from a2a_protocol import a2a_client
-
-    config = _get_homily_transport_config()
+    from chat_orchestrator.remote_agents import request_homily
     if not liturgical_data:
         logger.error("Missing liturgical data for homily refinement")
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
@@ -760,24 +942,25 @@ async def request_homily_refinement(
     if isinstance(mapped.get("metadata"), dict):
         mapped["metadata"] = dict(mapped["metadata"])
         mapped["metadata"]["occasion"] = occasion
+    recovered_all = occasion == "mass" and not any(key in mapped for key, _ in _READING_KEYS)
     mapped = await _with_full_reading_texts(mapped, occasion)
     if not _required_readings_complete(mapped, occasion):
         logger.error("Incomplete liturgical data for homily refinement")
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
 
     mapped.pop("_sunday_or_weekday", None)
-    async with a2a_client(**config) as client:
-        result = await client.call_agent_method(
-            method="homily.refine",
-            params={
-                "liturgical_data": mapped,
-                "occasion": occasion,
-                "preferences": preferences or {},
-                "existing_draft": existing_draft,
-            },
-            timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
-        )
-        return result
+    result = await request_homily(
+        os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
+        {"operation": "refine",
+            "liturgical_data": mapped,
+            "occasion": occasion,
+            "preferences": preferences or {},
+            "existing_draft": existing_draft,
+        },
+        timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
+    )
+    return _with_retrieval_evidence(result, mapped, recovered_all)
+
 
 
 @tool
@@ -795,7 +978,8 @@ async def generate_homily(
             - target_audience: "adults", "youth", "children", "mixed"
             - tone: "formal", "conversational", "poetic", "consolatory", "celebratory"
             - length: "short", "medium", "long"
-            - target_word_count: integer 50..3000, exact approximate word target (overrides length)
+            - target_word_count: integer 50..3000, approximate word target (overrides length)
+            - max_word_count: integer 50..3000, hard maximum for the four section bodies
             - instructions: full user request including celebration, examples and revision constraints
             - themes: list of additional themes
             - metaphors: list of metaphors to use
@@ -806,8 +990,12 @@ async def generate_homily(
         Dictionary with generated homily
     """
     try:
-        lit_data = _parse_llm_json(liturgical_data)
-        prefs = _parse_llm_json(preferences) if preferences else {}
+        lit_data = _parse_llm_json(liturgical_data, field_name="generate_homily.liturgical_data")
+        prefs = (
+            _parse_llm_json(preferences, field_name="generate_homily.preferences")
+            if preferences
+            else {}
+        )
 
         result = await request_homily_generation(lit_data, occasion, prefs)
         return result
@@ -832,32 +1020,39 @@ async def refine_homily(
     Args:
         liturgical_data: JSON string with liturgical readings data
         occasion: Type of liturgical occasion
-        preferences: Optional JSON string; include target_word_count and the full revision request in instructions
-        preference_changes: Optional JSON object with ONLY target_audience and/or tone
-            explicitly changed by the CURRENT user request. Omit for shortening,
-            example replacement or other revisions that keep those preferences.
-            Inherited preferences belong in preferences, not preference_changes.
+        preferences: Optional JSON string; include the full revision request in instructions
+        preference_changes: Optional JSON object containing only stable preferences explicitly
+            changed by the CURRENT user request: target_audience, tone, length,
+            target_word_count or max_word_count. Omit unchanged preferences; a new
+            length constraint replaces the previous numeric constraints.
         existing_draft: The existing homily text to refine
         
     Returns:
         Dictionary with refined homily
     """
     try:
-        lit_data = _parse_llm_json(liturgical_data) if liturgical_data else {}
-        prefs = _parse_llm_json(preferences) if preferences else {}
+        lit_data = (
+            _parse_llm_json(liturgical_data, field_name="refine_homily.liturgical_data")
+            if liturgical_data
+            else {}
+        )
+        prefs = (
+            _parse_llm_json(preferences, field_name="refine_homily.preferences")
+            if preferences
+            else {}
+        )
 
         if preference_changes:
-            from .context import STABLE_OPTIONS, json_object
+            from .context import STABLE_OPTIONS, WORD_COUNT_FIELDS, json_object, merge_preferences, stable_preferences
 
             changes = json_object(preference_changes)
             if changes is None:
                 raise ValueError("Preference changes must be a JSON object")
-            for key, value in changes.items():
-                if key not in STABLE_OPTIONS:
-                    continue
-                if not isinstance(value, str) or value not in STABLE_OPTIONS[key]:
-                    raise ValueError(f"Invalid explicit preference change: {key}")
-                prefs[key] = value
+            known = {key: value for key, value in changes.items() if key in STABLE_OPTIONS or key in WORD_COUNT_FIELDS}
+            validated = stable_preferences(known)
+            if set(validated) != set(known):
+                raise ValueError("Invalid explicit preference change")
+            prefs = merge_preferences(prefs, validated)
 
         result = await request_homily_refinement(lit_data, occasion, prefs, existing_draft)
         return result

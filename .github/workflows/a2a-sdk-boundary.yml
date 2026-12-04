@@ -1,0 +1,114 @@
+name: A2A SDK Boundary
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/prete-agent-support/**"
+      - "packages/chat-orchestrator/**"
+      - "packages/homily-agent/**"
+      - "packages/liturgy-agent/**"
+      - "packages/prete-chat/**"
+      - "contracts/**"
+      - "docker-compose.yml"
+      - "deploy/**"
+      - ".github/workflows/a2a-sdk-boundary.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v4
+      - name: Install locked SDK and test dependencies
+        working-directory: packages/prete-agent-support
+        run: uv sync --locked --extra dev
+      - name: Run SDK boundary tests
+        working-directory: packages/prete-agent-support
+        run: uv run --locked pytest tests/ -v
+
+  lock-consistency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [packages/prete-agent-support, packages/chat-orchestrator, packages/liturgy-agent, packages/homily-agent, packages/prete-chat, contracts]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v4
+      - name: Check committed lockfile
+        working-directory: ${{ matrix.directory }}
+        run: uv lock --check
+
+  legacy-stack-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check legacy stack is not shipped
+        run: |
+          test ! -e packages/a2a-protocol
+          if git grep -nE 'a2a_protocol|a2a-protocol|call_agent_method|AGENT_CONTRACT_PATH' -- packages contracts .github deploy docker-compose.yml ':!*.md' ':!*.json' ':!*.lock' ':!.github/workflows/a2a-sdk-boundary.yml'; then
+            echo "Legacy runtime or packaging reference detected"
+            exit 1
+          fi
+
+  container-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [chat-orchestrator, liturgy-agent, homily-agent, prete-chat]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build affected image (no publish)
+        run: docker build -f packages/${{ matrix.package }}/Dockerfile -t prete-ci:${{ matrix.package }} .
+      - name: Verify installed packages
+        run: |
+          docker run --rm --entrypoint uv prete-ci:${{ matrix.package }} run --frozen python -c "import prete_agent_support, a2a; import importlib.util; assert importlib.util.find_spec('a2a_protocol') is None"
+  compose-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate base and TLS overlay structure
+        env:
+          A2A_BASIC_AUTH_USERNAME: fixture
+          A2A_BASIC_AUTH_PASSWORD: fixture-password
+          A2A_TLS_DIR: /tmp/fixture-tls
+          WS_JWT_SECRET: fixture-jwt
+          ORCHESTRATOR_API_KEY: fixture-orchestrator
+          AUTH_SECRET: fixture-auth
+          POSTGRES_PASSWORD: fixture-postgres
+          CHAINLIT_AUTH_SECRET: fixture-chainlit
+          PRETE_CHAT_DB_PASSWORD: fixture-db
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml config --format json > /tmp/compose-a2a-tls.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          services = json.loads(Path("/tmp/compose-a2a-tls.json").read_text())["services"]
+          for name in ("prete-chat", "chat-orchestrator"):
+              environment = services[name]["environment"]
+              assert environment["A2A_LITURGY_URL"] == "https://liturgy-agent:8001"
+              assert environment["A2A_HOMILY_URL"] == "https://homily-agent:8002"
+              assert environment["A2A_TLS_CA_FILE"] == "/run/a2a-tls/ca.crt"
+              assert any(
+                  mount.get("target") == "/run/a2a-tls/ca.crt"
+                  and mount.get("read_only") is True
+                  for mount in services[name]["volumes"]
+              ), name
+          PY

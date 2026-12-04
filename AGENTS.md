@@ -82,12 +82,11 @@ overlay); their accounts and history are not migrated into Chainlit.
 |-------|-----------|----------|-------------|
 | Frontend | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS | `frontend/` | 20+ TSX files |
 | Chat Orchestrator | FastAPI, LangGraph | `packages/chat-orchestrator/` | 11 Python + 2 utils |
-| Chat Shells | OpenWebUI v0.11.4 and Next.js 14 (`dev` profile); LibreChat v0.8.7 (`dev` profile overlay) | `deploy/`, `docker-compose.yml`, `frontend/` | — |
+| Chat Shells | OpenWebUI v0.13.0 and Next.js 14 (`dev` profile); LibreChat v0.8.7 (`dev` profile overlay) | `deploy/`, `docker-compose.yml`, `frontend/` | — |
 | Native UI | Chainlit 2.12.0 + SQLAlchemy/PostgreSQL data layer | `packages/prete-chat/` | 12 Python |
 | Liturgy Agent | LangGraph, BeautifulSoup, SQLite | `packages/liturgy-agent/` | 7 Python + 3 JSON lectionaries |
 | Homily Agent | LangGraph, ChromaDB, sentence-transformers | `packages/homily-agent/` | 7 Python + 4 RAG |
-| A2A Protocol | JSON-RPC 2.0, HTTP/SSE | `packages/a2a-protocol/` | 6 Python |
-| **Total** | | | **56 Python + 3 JSON** (source files, tests excluded) |
+| A2A integration | Official A2A 1.0 SDK, JSON-RPC over HTTP(S) | `packages/prete-agent-support/` | Shared application policies |
 
 ---
 
@@ -107,91 +106,85 @@ overlay); their accounts and history are not migrated into Chainlit.
 
 ## 3. Agent-to-Agent (A2A) Protocol
 
-The protocol is implemented in `packages/a2a-protocol/src/a2a_protocol/` and follows
-the JSON-RPC 2.0 specification over HTTP transport.
+The official Python SDK `a2a-sdk[fastapi]==1.3.1` implements A2A 1.0 JSON-RPC
+over HTTP. [ADR-011](docs/adr/0011-official-a2a-sdk.md) records the replacement
+of the original educational hand-written stack. This change is implemented on
+the migration branch; deployment and independent conformance gates remain open.
 
-### Agent Card
+`packages/prete-agent-support/` contains application policies only: Basic Auth,
+native structured-message helpers, FastAPI SDK composition, terminal task
+retention and the provider factory. The supervisor's `remote_agents.py`
+resolves the trusted configured Agent Card and uses the SDK client. Each
+specialist's `sdk.py` validates its own domain requests and adapts its existing
+handler to an SDK AgentExecutor. LangGraph still owns orchestration and
+specialist workflows, not the wire format.
 
-Each agent exposes an Agent Card describing its capabilities (following Google A2A
-spec conventions):
+### Endpoints and Agent Card
 
-| Field | Description |
-|-------|-------------|
-| `name` | Agent service name (e.g., `liturgy_agent`) |
-| `description` | Purpose of the agent |
-| `capabilities.streaming` | Whether SSE streaming is supported |
-| `skills` | List of supported A2A methods |
+| Endpoint | Purpose |
+|---|---|
+| `POST /` | A2A 1.0 over JSON-RPC 2.0: `SendMessage`, `GetTask`, `ListTasks` and applicable standard operations |
+| `GET /.well-known/agent-card.json` | SDK-generated Agent Card with one JSON-RPC 2.0 interface, skills, JSON modes and Basic Auth requirement |
+| `GET /health` | Public liveness (not readiness of a real model/upstream) |
 
-### Message Format
+Use the `A2A-Version: 1.0` header. Streaming and push notifications are not
+advertised. A2A is separate from the chat-facing OpenAI SSE and legacy WebSocket
+boundaries. There is no legacy RPC fallback or stdio transport.
+
+### Structured domain request
 
 ```json
-// Request
 {
   "jsonrpc": "2.0",
-  "id": "uuid",
-  "method": "agent.method_name",
-  "params": { ... }
-}
-
-// Success Response
-{
-  "jsonrpc": "2.0",
-  "id": "uuid",
-  "result": { ... }
-}
-
-// Error Response
-{
-  "jsonrpc": "2.0",
-  "id": "uuid",
-  "error": {
-    "code": -32603,
-    "message": "Internal error",
-    "data": { ... }
+  "id": "request-1",
+  "method": "SendMessage",
+  "params": {
+    "message": {
+      "messageId": "message-1",
+      "role": "ROLE_USER",
+      "parts": [{"data": {"operation": "get_readings", "occasion": "mass", "date": "2026-10-11"}}]
+    }
   }
 }
 ```
 
-### Error Codes
+The standard SDK result contains `result.message` with `role: ROLE_AGENT`,
+one structured data part, and no task ID for direct outcomes. Application
+data contracts are defined independently in [contracts/](contracts/README.md).
+The domain operation discriminator is not a custom JSON-RPC method.
 
-| Code | Name | Description |
-|------|------|-------------|
-| -32700 | Parse Error | Invalid JSON |
-| -32600 | Invalid Request | Malformed request object |
-| -32601 | Method Not Found | Unknown method |
-| -32602 | Invalid Params | Invalid method parameters |
-| -32603 | Internal Error | Server-side error |
-| -32000 | Agent Not Found | Target agent unavailable |
-| -32001 | Agent Timeout | Agent did not respond in time |
-| -32002 | Agent Busy | Agent is processing another request |
-| -32003 | Transport Error | Communication failure |
-| -32004 | Rate Limit Exceeded | Too many requests |
+| Specialist | Domain operations |
+|---|---|
+| Liturgy | `get_readings`, `get_lectionary` |
+| Homily | `generate`, `refine`, `adjust_tone` |
 
-### Transport
+Expected invalid input, upstream rejection, deadline and (Homily) admission
+exhaustion are structured application errors. Standard SDK protocol errors
+cover malformed wire parameters and unknown RPC methods; unexpected execution
+failures are sanitized internal errors. Direct replies do not retain tasks.
+Terminal task snapshots (including unexpected failures) are bounded per process:
+600s lazy TTL, at most 128 snapshots and 8 MiB serialized bytes. Active/resumable
+tasks are not evicted by this policy. These are not RSS or ingress limits.
 
-| Transport | Implementation | Use Case |
-|-----------|---------------|----------|
-| **HTTP** | `httpx.AsyncClient` POST to `{agent_url}/` | Production: microservices, retry with backoff |
-| **SSE** | `httpx.AsyncClient` streaming to `{agent_url}/stream` | Production: real-time streaming responses |
+### Deadlines and security
 
-Only HTTP transport is implemented. Stdio transport was removed in favor of
-HTTP-only microservices deployment (see ADR-002).
+Liturgy uses a 55s server deadline and 60s overall client budget. Homily uses
+a default 105s server deadline, 110s client budget and four admitted operations
+per process (no queue); the shared budget is `HOMILY_REQUEST_TIMEOUT_SECONDS`.
+Native asynchronous provider requests default to 45s per attempt, no provider
+retry, at most two composition attempts. A cancelled synchronous retrieval
+retains its slot until the worker exits. No remote computation/billing
+cancellation guarantee is made. No automatic A2A retry.
 
-### Capabilities
-
-| From | To | Methods |
-|------|----|---------|
-| Chat Orchestrator | Liturgy Agent | `liturgy_agent.get_readings`, `liturgy_agent.get_lectionary`, `agent.ping` |
-| Chat Orchestrator | Homily Agent | `homily.generate`, `homily.refine`, `homily.adjust_tone`, `agent.ping` |
-
-### Security
-
-All A2A HTTP requests carry HTTP Basic Auth headers (`A2A_BASIC_AUTH_USERNAME` /
-`A2A_BASIC_AUTH_PASSWORD`). Both values are required for normal HTTP app creation;
-partial pairs fail closed. The `/health` endpoint bypasses auth. Opt-in
-unauthenticated development uses `A2A_ALLOW_UNAUTHENTICATED=true` and still
-rejects partial pairs. The A2A server validates credentials via
-`_basic_auth_middleware` in `server.py`.
+Normal A2A calls require a complete shared Basic Auth credential pair.
+Partial pairs fail closed even with development opt-in. The client refuses
+redirects and any card interface differing from the configured root URL.
+The public health endpoint is exempt. The base Compose configuration uses
+cleartext HTTP on the bridge and loopback host bindings; this is a development
+configuration, not a conformant production transport. A2A 1.0 section 7.1
+requires encrypted production communication. Use the [TLS Compose overlay](deploy/a2a-tls/README.md) with operator-provisioned
+certificates and verified client trust. See ADR-011 for the release gate. The existing public Caddy TLS termination
+does not encrypt internal A2A requests.
 
 ---
 
@@ -293,7 +286,7 @@ resolution, web scraping with caching, and ritual-specific lectionary data.
 - **LLM**: Dynamic via `create_llm()`
 - **Scraping**: BeautifulSoup4 + lxml + httpx
 - **Cache**: SQLite with configurable TTL (default 24h)
-- **Protocol**: A2A (JSON-RPC 2.0 over HTTP)
+- **Protocol**: A2A 1.0 (JSON-RPC over HTTP(S))
 
 ### Modules
 
@@ -305,6 +298,7 @@ resolution, web scraping with caching, and ritual-specific lectionary data.
 | `agent.py` | `liturgy_agent/agent.py` | `LiturgyAgent` — core logic with tools |
 | `graph.py` | `liturgy_agent/graph.py` | `create_liturgy_agent_graph()` — LangGraph state machine |
 | `main.py` | `liturgy_agent/main.py` | A2A server entry point |
+| `sdk.py` | `liturgy_agent/sdk.py` | Domain request validation and SDK executor |
 
 ### Workflow
 
@@ -354,8 +348,10 @@ metadata.
 ### Role
 Generates and revises Italian homilies using full scripture texts, preferences,
 complete drafts and bounded theological context. Four-section structure and
-approximate word count are validated. Provider failures and persistently invalid
-output fail explicitly; no placeholder template is returned. There is no
+explicit maximum word count are hard constraints. Approximate length guides one
+correction; a complete eligible draft outside the preferred range carries
+`data.length_warning`. Persistently invalid output returns `invalid_model_output`;
+provider truncation returns `output_token_limit`. No placeholder template is returned. There is no
 independent theological evaluation or citation-entailment certification.
 
 ### Technology
@@ -364,7 +360,7 @@ independent theological evaluation or citation-entailment certification.
 - **Generation**: shared provider factory, bounded model calls, validated JSON sections and word count
 - **Vector DB**: ChromaDB (local only)
 - **Runtime embeddings**: Chroma ONNX MiniLM on CPU; the separate sentence-transformers helper does not configure this path
-- **Protocol**: A2A (JSON-RPC 2.0 over HTTP)
+- **Protocol**: A2A 1.0 (JSON-RPC over HTTP(S))
 
 ### Modules
 
@@ -375,6 +371,8 @@ independent theological evaluation or citation-entailment certification.
 | `graph.py` | `homily_agent/graph.py` | `create_homily_graph()` — LangGraph state machine |
 | `generator.py` / `composition.py` | `homily_agent/` | Shared model factory, bounded context, full-draft rewrite, section/count validation |
 | `main.py` | `homily_agent/main.py` | A2A server entry point |
+| `sdk.py` | `homily_agent/sdk.py` | Domain request validation, admission and SDK executor |
+| `blocking.py` | `homily_agent/blocking.py` | Own synchronous local work through cancellation |
 | `rag/embeddings.py` | `homily_agent/rag/embeddings.py` | `EmbeddingService` — sentence-transformers wrapper |
 | `rag/retrieval.py` | `homily_agent/rag/retrieval.py` | ChromaDB vector search, configurable top-k/min-similarity |
 | `rag/bible_parser.py` | `homily_agent/rag/bible_parser.py` | `BibleParser` — HTML Bible verse parser |
@@ -393,7 +391,7 @@ Context Assembly (full readings, bounded sources, preferences, existing draft)
  ↓
 Model Composition (4 sections; one correction for invalid structure/length)
  ↓
-Structural Completeness + approximate word count (±15%)
+Structural Completeness + hard maximum; preferred range (±15%)
  ↓
 Format Response (A2A JSON-RPC 2.0)
 ```
@@ -423,7 +421,8 @@ Context Assembly (for LLM prompt)
 | `target_audience` | `adults`, `youth`, `children`, `mixed` | `adults` |
 | `tone` | `formal`, `conversational`, `poetic`, `consolatory`, `celebratory` | `formal` |
 | `length` | `short` (650 words), `medium` (1100), `long` (1600) | `medium` |
-| `target_word_count` | Explicit integer 50–3000; overrides length | `None` |
+| `target_word_count` | Approximate integer target 50–3000; overrides length | `None` |
+| `max_word_count` | Explicit hard maximum 50–3000 for the four section bodies; caps the target and tolerance | `None` |
 | `instructions` | Full user request/revision constraints, at most 4000 characters | `None` |
 | `themes` | Array of theme strings | `None` |
 | `metaphors` | Array of metaphor strings | `None` |
@@ -514,12 +513,12 @@ sequenceDiagram
     User->>UI: "I need a homily for next Sunday"
     UI->>WS: WebSocket: message
     WS->>WS: calculate_date("next Sunday") → YYYY-MM-DD
-    WS->>+LA: A2A: liturgy_agent.get_readings(occasion="mass", date="YYYY-MM-DD")
+    WS->>+LA: A2A SendMessage: get_readings(occasion="mass", date="YYYY-MM-DD")
     LA-->>-WS: liturgical day + readings
     WS->>UI: Show readings to user
     User->>UI: "Generate a homily"
     UI->>WS: WebSocket: message
-    WS->>+HA: A2A: homily.generate(liturgical_data, preferences)
+    WS->>+HA: A2A SendMessage: generate(liturgical_data, preferences)
     HA-->>-WS: full homily (4 sections)
     WS->>UI: Show homily with refine options
 ```
@@ -535,11 +534,11 @@ sequenceDiagram
 
     User->>WS: "I need a wedding homily for March 15th"
     WS->>WS: extract date + occasion=marriage
-    WS->>+LA: A2A: liturgy_agent.get_lectionary(occasion="marriage")
+    WS->>+LA: A2A SendMessage: get_lectionary(occasion="marriage")
     LA-->>-WS: ritual lectionary options
     WS->>User: Show lectionary choices
     User->>WS: Select readings + preferences
-    WS->>+HA: A2A: homily.generate(marriage context + readings)
+    WS->>+HA: A2A SendMessage: generate(marriage context + readings)
     HA-->>-WS: marriage-specific homily
     WS->>User: Show homily
 ```
@@ -561,7 +560,7 @@ complete template.
 
 ### LLM Provider Selection
 
-Defined in `packages/a2a-protocol/src/a2a_protocol/llm.py`. The factory selects
+Defined in `packages/prete-agent-support/src/prete_agent_support/llm.py`. The factory selects
 the **first available API key** in priority order:
 
 ```
@@ -638,7 +637,7 @@ production UI. Its host port is `3001`.
 LibreChat is a local development or rollback client on host port `3002`. With
 the default production stack already running, start it with the `dev` profile
 and target its service:
-`docker compose --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml up -d librechat`.
+`docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml -f deploy/librechat/docker-compose.librechat.yml up -d librechat`.
 The public Caddy route remains on prete-chat. Deployment details and the pinned
 version live in [`deploy/librechat/README.md`](deploy/librechat/README.md).
 
@@ -665,8 +664,7 @@ invoke the agent runtime.
 | `DATABASE_PATH` | `/app/data/liturgy_cache.db` | Cache database (Docker path) |
 | `EVANGELIZO_BASE_URL` | `https://publication.evangelizo.ws` | Publication API base for daily Mass readings (fixture/CI override) |
 | `CACHE_TTL_SECONDS` | `86400` | Cache freshness (24h) |
-| `AGENT_CONTRACT_PATH` | — | Path to A2A contract JSON |
-| `AGENT_URL` | — | Public URL for this agent |
+| `AGENT_URL` | localhost and agent port | Advertised root URL; must equal the configured client endpoint |
 
 ### Homily Agent
 
@@ -677,9 +675,8 @@ invoke the agent runtime.
 | `RAG_MIN_SIMILARITY` | `0.7` | Minimum cosine similarity threshold |
 | `HOMILY_MODEL_TIMEOUT_SECONDS` | `45` | Provider deadline per composition attempt; SDK retries disabled |
 | `HOMILY_MAX_OUTPUT_TOKENS` | `4096` | Provider output cap, configurable within model limits |
-| `HOMILY_REQUEST_TIMEOUT_SECONDS` | `110` | A2A homily deadline, one HTTP attempt |
-| `AGENT_CONTRACT_PATH` | — | Path to A2A contract JSON |
-| `AGENT_URL` | — | Public URL for this agent |
+| `HOMILY_REQUEST_TIMEOUT_SECONDS` | `110` | Client budget; server deadline is budget minus 5s |
+| `AGENT_URL` | localhost and agent port | Advertised root URL; must equal the configured client endpoint |
 
 ---
 
@@ -695,19 +692,19 @@ invoke the agent runtime.
 
 | Location | Path | Files | Layer |
 |----------|------|:-----:|-------|
-| A2A Protocol | `packages/a2a-protocol/tests/` | 4 | Unit |
+| Agent support | `packages/prete-agent-support/tests/` | 4 | Unit |
 | Chat Orchestrator | `packages/chat-orchestrator/tests/` | 19 | Unit |
 | Liturgy Agent | `packages/liturgy-agent/tests/` | 4 | Unit |
 | Homily Agent | `packages/homily-agent/tests/` | 1 | Unit |
 | prete-chat (native UI) | `packages/prete-chat/tests/` | 8 | Unit |
 | Contracts | `contracts/tests/` | 7 | Static + Live + E2E |
-| **Total** | | **43 test files** | |
+
 
 ### Running Tests
 
 ```bash
 # --- Package unit tests ---
-cd packages/a2a-protocol && uv run pytest -v
+cd packages/prete-agent-support && uv run pytest -v
 cd packages/liturgy-agent && uv run python -m pytest -v
 cd packages/homily-agent && uv run python -m pytest -v
 cd packages/chat-orchestrator && uv run pytest -v
@@ -727,7 +724,7 @@ cd contracts && uv run pytest tests/ -v --no-docker
 cd packages/liturgy-agent && uv run python -m pytest --cov=src/liturgy_agent tests/
 
 # --- Specific module ---
-cd packages/a2a-protocol && uv run pytest tests/test_transport_routes.py -v
+cd packages/prete-agent-support && uv run pytest tests/test_sdk_messages.py -v
 ```
 
 > **Note:** Contract live/E2E tests require explicitly started agents and a
@@ -740,8 +737,8 @@ cd packages/a2a-protocol && uv run pytest tests/test_transport_routes.py -v
 | Type | Scope | Location | Notes |
 |------|-------|----------|-------|
 | Unit | Individual modules, isolated | `packages/*/tests/` | Fast, no external dependencies, uses mocks |
-| Contract definition | Static JSON contract validation | `contracts/tests/test_*_contract.py` | No agents needed; validates fields, methods, error codes |
-| Live agent | A2A message/send against running agent | `contracts/tests/test_*_contract.py` | Required services/capabilities fail if unavailable; only real upstream checks are opt-in |
+| Contract definition | Static JSON contract validation | `contracts/tests/test_*_contract.py` | No agents needed; validates fields, domain operations, error codes |
+| Live agent | A2A SendMessage against running agent | `contracts/tests/test_*_contract.py` | Required services/capabilities fail if unavailable; only real upstream checks are opt-in |
 | E2E | Full user → chat → agent flows | `contracts/tests/test_*_e2e.py` | Requires an explicitly started test stack; fixtures never manage Compose |
 
 ### CI
@@ -793,7 +790,7 @@ Issues affecting frontend, Docker, E2E, or infrastructure are tracked in the
 | Frontend | No server-side password validation on registration |
 | Frontend | No WebSocket heartbeat/ping mechanism |
 | Frontend | `prose-liturgy` Tailwind class does nothing |
-| Docker | Hardcoded filesystem path in `contracts/pyproject.toml` |
+
 | E2E | Required A2A calls use matching Basic Auth helpers; deterministic authenticated contracts run in CI |
 | E2E | Services start explicitly; bounded `wait_for_health.py` fails on readiness exhaustion; pytest never tears down Compose |
 
@@ -815,7 +812,8 @@ trade-offs.
 | ADR-007 | 2026-05-26 | Lazy init RAG in homily agent | ChromaDB + sentence-transformers are heavy (200ms+ startup) | First request is slower; error surfaces at runtime not at import |
 | ADR-008 | 2026-09-18 | Multiple chat shells over one OpenAI-compatible boundary (LibreChat + OpenWebUI + transitional WebSocket) | Shells own generic chat-product concerns; Prête keeps the agent runtime; each shell is independently replaceable | Two UIs to operate; the boundary contract must stay client-neutral; shell-specific auxiliary requests (titles, tags) must be disabled client-side |
 | ADR-009 | 2026-09-18 | Native UI: Chainlit 2.12.0 as a separate service (`packages/prete-chat`) importing the `chat_orchestrator.application` seam in-process, with its own PostgreSQL for users and conversation history | Keeps the OpenAI API as the interoperability boundary; the core never imports Chainlit and stays stateless; the native UI sees LangGraph tool events directly; a UI failure cannot take down `/v1`; dependency drift stays in the app's own lock | One more service and database to operate; the seam (`application.py`) is now the shared execution path and must stay behaviour-neutral for `/v1` |
-| ADR-010 | 2026-11-27 | Make prete-chat the production chat | Default Compose and Caddy route use Chainlit at the public chat hostname; legacy frontend, OpenWebUI, and LibreChat remain local development or rollback choices | Existing accounts and conversations are not migrated; each UI retains its own data store |
+| ADR-010 | 2026-11-27 | [Make prete-chat the production chat](docs/adr/0010-prete-chat-production-ui.md) | Default Compose and Caddy route use Chainlit at the public chat hostname; legacy frontend, OpenWebUI, and LibreChat remain local development or rollback choices | Existing accounts and conversations are not migrated; each UI retains its own data store |
+| ADR-011 | 2026-11-30 | [Official A2A 1.0 SDK](docs/adr/0011-official-a2a-sdk.md) | Remove duplicated protocol stack; keep domain logic and thin application policies | Coordinated wire cutover; production TLS and TCK gates |
 
 ---
 
@@ -838,12 +836,15 @@ the complete list with detailed reproduction steps and fix recommendations.
 ## 14. Native UI — prete-chat (Chainlit)
 
 **Location**: `packages/prete-chat/` · **Port**: `127.0.0.1:3000` → container
-8000 · **Public route**: `https://chat.prete-a-porter.dev` via Caddy · **Start**:
-`docker compose up -d --build`
+8000 · **Public route**: `https://chat.prete-a-porter.dev` via Caddy · **Local
+start**: `docker compose up -d --build` · **Production**: root Compose plus
+`deploy/a2a-tls/docker-compose.a2a-tls.yml`.
 
 The default production UI imports `chat_orchestrator.application` **in-process**.
 It never calls `/v1/*` and needs no `ORCHESTRATOR_API_KEY`; the core never
 imports Chainlit. Failures are isolated: a UI crash cannot take down the API.
+The base Compose file uses HTTP between agents for local and CI use; production
+requires the TLS overlay and operator-provisioned certificates.
 
 | Module | Purpose |
 |---|---|
@@ -882,7 +883,7 @@ login paths; private password hashes stay server-side and the stored Google
 subject survives password logins.
 
 **Local development / rollback clients**: with the default stack running, start
-OpenWebUI and the legacy frontend with `docker compose --profile dev up -d --build frontend openwebui`
+OpenWebUI and the legacy frontend with `docker compose --profile dev -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml up -d --build frontend openwebui`
 (ports 3001 and 3003). Add LibreChat at port 3002 with the `dev` profile and
 its overlay. These clients keep separate accounts and history; they do not
 migrate data into Chainlit.
@@ -903,4 +904,4 @@ owner decisions (plan §29).
 | 2026-05-26 | Rewritten for accuracy: corrected config defaults, resolved issue statuses, removed Pinecone/stdio references, added arc42-style sections (constraints, ADRs, quality goals), linked code review report |
 | 2026-09-18 | Client boundary: LibreChat added as a second shell (`deploy/librechat/`) alongside OpenWebUI; `/v1` identity headers and timeout documented; ADR-008 added; stale checkpointer references removed |
 | 2026-09-18 | Native UI: Chainlit service (`packages/prete-chat`) with its own PostgreSQL, password auth, Italian UX, preferences and refinement actions; `application` seam extracted in chat-orchestrator; ADR-009; known issue #15 added; `prete-chat` added to both CI matrices |
-| 2026-11-27 | prete-chat becomes the default production UI at `chat.prete-a-porter.dev`; other clients use the `dev` profile; Google OAuth callback and allowlist operations documented; ADR-010 added |
+| 2026-11-27 | prete-chat becomes the default production UI at `chat.prete-a-porter.dev`; other clients use the `dev` profile and A2A Inspector uses the separate `debug` profile; Google OAuth callback and allowlist operations documented; ADR-010 added |

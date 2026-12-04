@@ -1,13 +1,20 @@
 # Chainlit native UI — deployment and operations
 
 Chainlit (`packages/prete-chat`) is the production UI in the default Compose
-stack. `docker compose up -d --build` starts it with its PostgreSQL data layer;
-Caddy routes `chat.prete-a-porter.dev` to `prete-chat:8000`. Direct local access
-uses `http://localhost:3000` (host port 3000, container port 8000).
+topology. Direct local access uses `http://localhost:3000` (host port 3000,
+container port 8000). Production A2A traffic requires the TLS overlay; the base
+Compose file uses cleartext A2A for local and CI use. Caddy routes
+`chat.prete-a-porter.dev` to `prete-chat:8000`.
 
 ```bash
-# Production/default stack (from the repository root)
+# Local stack (A2A uses HTTP)
 docker compose up -d --build
+
+# Production stack (provision the TLS files described below first)
+docker compose \
+  -f docker-compose.yml \
+  -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  up -d --build
 
 # Public URL when DNS and Caddy TLS are configured
 open https://chat.prete-a-porter.dev
@@ -18,7 +25,10 @@ development or rollback clients. With the default stack running, start those
 two clients and their dependencies with:
 
 ```bash
-docker compose --profile dev up -d --build frontend openwebui
+docker compose --profile dev \
+  -f docker-compose.yml \
+  -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  up -d --build frontend openwebui
 ```
 
 LibreChat (`3002`) uses that profile plus its overlay. With the default stack
@@ -27,6 +37,7 @@ running, start LibreChat and its dependencies with:
 ```bash
 docker compose --profile dev \
   -f docker-compose.yml \
+  -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
   -f deploy/librechat/docker-compose.librechat.yml \
   up -d --build librechat
 ```
@@ -36,7 +47,7 @@ route or migrate their accounts and history into Chainlit. For the legacy Next.j
 client, use `AUTH_URL=http://localhost:3003`, `WS_URL=ws://localhost:8000/ws/chat`
 and include `http://localhost:3003` in `CORS_ORIGINS` if overriding the defaults.
 When using SSH tunnels, forward both ports 3003 and 8000. OpenWebUI remains pinned
-to v0.11.4; upgrades are independent of this cutover.
+to v0.13.0; upgrades are independent of this cutover.
 
 | Service | Image | Port | Notes |
 |---|---|---|---|
@@ -47,15 +58,19 @@ to v0.11.4; upgrades are independent of this cutover.
 
 The commands below are an operator runbook, not an automated migration. Schedule
 a maintenance window and notify users that old accounts and chats remain in their
-original client. Do not assume that changing Compose profiles stops containers
-already running. Keep the same Compose project name and deployment directory so
-named volumes and relative agent-data bind mounts continue to point at the
-existing stores. Use each revision's own Compose file list: the old list is used
-to stop the old services, the candidate list to start the new stack, and the old
-list again for rollback. Do not pass an overlay deleted from the candidate
-revision to its Compose commands. If the candidate is in a separate checkout,
-pass its Compose files while setting `--project-directory` and `--env-file` to
-the existing deployment directory.
+original client. The A2A SDK release changes the wire contract: `prete-chat`,
+`chat-orchestrator`, `liturgy-agent`, and `homily-agent` must move together. Stop
+public ingress and all four services before changing versions. Start the
+candidate with the TLS overlay; the base Compose file uses HTTP between
+services. Do not mix old and new A2A versions.
+
+Keep the same Compose project name and deployment directory so named volumes
+and relative agent-data bind mounts continue to point at the existing stores.
+Use each revision's own Compose file list: the previous list to stop the old
+services, the candidate list to start the new stack, and the previous list again
+for rollback. If the candidate is in a separate checkout, pass its Compose files
+while setting `--project-directory` and `--env-file` to the existing deployment
+directory.
 
 ### Before switching
 
@@ -93,13 +108,17 @@ the existing deployment directory.
    Confirm A2A credentials and LLM configuration. For Google login, verify both
    credentials, the exact production callback and the explicit invitation list
    (see below). Ensure at least one authorized account can sign in.
-4. In a clean checkout of the candidate revision, validate the Compose model
-   with `docker compose config --quiet`. For a source build, pull the external
-   images and build every service image before switching:
+   Provision `A2A_TLS_DIR` as described in [`../a2a-tls/README.md`](../a2a-tls/README.md);
+   verify the CA and both service certificates, including the `liturgy-agent`
+   and `homily-agent` DNS SANs. Keep private keys outside the repository.
+4. In a clean checkout of the candidate revision, validate the production
+   Compose model with both files. For a source build, pull the external images
+   and build every service image before switching:
 
    ```bash
-   docker compose pull
-   docker compose build
+   docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml config --quiet
+   docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml pull
+   docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml build
    ```
 
    For a registry deployment, set `IMAGE_TAG` in the ignored `.env` to the
@@ -109,7 +128,7 @@ the existing deployment directory.
    stack:
 
    ```bash
-   docker compose pull
+   docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml pull
    ```
 
    `docker compose images` lists images referenced by created containers, so
@@ -117,7 +136,7 @@ the existing deployment directory.
    image references and inspect the local image IDs and registry digests:
 
    ```bash
-   docker compose config --images | sort -u | while IFS= read -r image; do
+   docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml config --images | sort -u | while IFS= read -r image; do
      docker image inspect --format '{{.Id}} {{join .RepoDigests ","}}' "$image"
    done
    ```
@@ -131,28 +150,32 @@ the existing deployment directory.
 
 ### Switch the existing deployment
 
-Stop the old writers and the legacy frontend using the old release's Compose
-file list, profiles and project name **before** starting Chainlit on port 3000.
-Do this before activating the candidate files; the candidate may no longer
-contain an overlay used by the old stack. If the old default stack is still
-running, for example:
+Quiesce public traffic and stop the complete previous stack with that
+revision's Compose file list, profiles and project name. For the PR #10 baseline
+whose default stack uses the root Compose file:
 
 ```bash
-docker compose stop frontend openwebui
+docker compose --project-name "$COMPOSE_PROJECT_NAME" -f docker-compose.yml \
+  stop caddy prete-chat chat-orchestrator liturgy-agent homily-agent
 ```
 
-If other clients or the old Chainlit overlay are running, stop the relevant
-services using their original file lists as well. Check `docker compose ps -a`
-and host port 3000; a stopped container's named volumes are retained. For a fresh
-installation this stop step is unnecessary.
+If the recorded previous stack used additional Compose files or profiles, include
+that exact file list here. Stop any optional client that conflicts with the
+candidate's ports. Check `docker compose ps -a`; stopping containers retains
+named volumes. A fresh installation does not need this stop step.
 
 Activate the candidate revision and its verified runtime configuration in the
 original deployment directory, preserving `.env`, the project name and the
-relative bind-mount roots. Start the new service and its dependencies first:
+relative bind-mount roots. Start all four version-coupled services together; the
+command also starts their database dependency:
 
 ```bash
-docker compose up -d --pull never --no-build prete-chat
-docker compose ps
+docker compose --project-name "$COMPOSE_PROJECT_NAME" \
+  -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  up -d --force-recreate --pull never --no-build \
+  prete-chat chat-orchestrator liturgy-agent homily-agent
+docker compose --project-name "$COMPOSE_PROJECT_NAME" \
+  -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml ps
 curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://localhost:3000/health
 ```
 
@@ -162,13 +185,16 @@ provision or verify an account, log in, send a test message and reopen the saved
 thread before switching the public route. For OAuth-only environments the actual
 browser check follows the public route switch; keep a rollback window open.
 
-Bring up the default stack and recreate Caddy so it loads the new mounted
-Caddyfile even if an existing container would otherwise be reused:
+After the four services are healthy, start Caddy from the same candidate
+configuration so public traffic returns only to the new stack:
 
 ```bash
-docker compose up -d --pull never --no-build
-docker compose up -d --no-deps --force-recreate --pull never --no-build caddy
-docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose --project-name "$COMPOSE_PROJECT_NAME" \
+  -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  up -d --no-deps --force-recreate --pull never --no-build caddy
+docker compose --project-name "$COMPOSE_PROJECT_NAME" \
+  -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 curl --fail https://chat.prete-a-porter.dev/health
 ```
 
@@ -179,27 +205,42 @@ account. Check agent errors and unexpected quota behavior without exposing
 credentials or conversation content in logs. Separately test legacy login and
 WebSocket on port 3003 in a development environment.
 
-### Roll back the public service
+### Roll back the A2A release
 
 If a gate fails, stop new traffic and writers before switching. Preserve a
-backup of any new Chainlit data; rollback does not transfer it to OpenWebUI.
+backup of any new Chainlit data. Keep the same Compose project name so the
+PostgreSQL and file-store volumes remain attached.
 
-1. With the candidate Compose configuration still active, stop Caddy and
-   prete-chat (and any development client occupying a required old port).
-2. Restore the previous release's Compose files, Caddyfile, runtime settings
-   and recorded image versions in the same project/directory. Use the previous
-   file list, including any overlay that was actually deployed. Do not remove
-   volumes or replace the new PostgreSQL data with an older backup.
-3. If the previous release is in a registry, restore its exact immutable
-   `IMAGE_TAG` and run `docker compose pull`. If restoring an image archive,
-   load the archive. For either source, confirm the previous Compose model's
-   image IDs and digests match the recorded values. Then start the previous
-   public client and dependencies with
-   `docker compose up -d --pull never --no-build`. Recreate Caddy using that
-   release's configuration and the same no-pull policy:
-   `docker compose up -d --no-deps --force-recreate --pull never --no-build caddy`.
-4. Verify public login, streaming, old history and health against the previous
-   client. Keep Chainlit's volumes intact for investigation or a later retry.
+1. With the candidate configuration still active, stop ingress and all four
+   candidate services together:
+
+   ```bash
+   docker compose --project-name "$COMPOSE_PROJECT_NAME" \
+     -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+     stop caddy prete-chat chat-orchestrator liturgy-agent homily-agent
+   ```
+
+2. Restore the previous revision, Compose file list, Caddyfile, runtime settings
+   and image versions in the same project and deployment directory. Use only the
+   previous revision's files; do not pass it the candidate TLS overlay if that
+   revision does not contain it. Do not remove volumes or replace PostgreSQL
+   data with an older backup.
+3. Pull or load the previous release's exact immutable images and confirm their
+   IDs and digests match the recorded values. Start all four previous services
+   together using that revision's file list, then restore public ingress. For
+   the PR #10 baseline whose default stack uses the root Compose file:
+
+   ```bash
+   docker compose --project-name "$COMPOSE_PROJECT_NAME" -f docker-compose.yml \
+     up -d --force-recreate --pull never --no-build \
+     prete-chat chat-orchestrator liturgy-agent homily-agent
+   docker compose --project-name "$COMPOSE_PROJECT_NAME" -f docker-compose.yml \
+     up -d --no-deps --force-recreate --pull never --no-build caddy
+   ```
+
+4. Verify public login, streaming, saved history and health against the previous
+   client. Read a saved thread under its owner after rollback. Keep the Chainlit
+   and agent volumes intact for investigation or a later retry.
 
 Starting OpenWebUI with the dev profile alone is **not** a public rollback:
 the candidate Caddyfile always routes to prete-chat.
@@ -243,7 +284,8 @@ passing it into the session user would also expose it in the JWT.
 Create or update an account (default stack running, from the repository root):
 
 ```bash
-docker compose exec prete-chat uv run python scripts/create_user.py \
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  exec prete-chat uv run python scripts/create_user.py \
   --email don@example.com --name "Don Mario"
 ```
 
@@ -255,7 +297,8 @@ Non-interactive variant — convenient in scripts, but the password stays in the
 shell history and in the process list:
 
 ```bash
-docker compose exec prete-chat uv run python scripts/create_user.py \
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  exec prete-chat uv run python scripts/create_user.py \
   --email don@example.com --name "Don Mario" --password 'the-password'
 ```
 
@@ -283,7 +326,8 @@ Semantics:
 Verification:
 
 ```bash
-docker compose exec prete-chat-db psql -U chainlit -d chainlit \
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  exec prete-chat-db psql -U chainlit -d chainlit \
   -c "select identifier, metadata->>'name' as name from users;"
 ```
 
@@ -318,7 +362,9 @@ The agents and `/v1` API keep their existing authentication.
    account:
 
    ```bash
-   docker compose up -d prete-chat
+   docker compose --project-name "$COMPOSE_PROJECT_NAME" \
+     -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+     up -d --force-recreate --pull never --no-build prete-chat
    ```
 
    Check `GET /auth/config` advertises `google` and that the login page offers
@@ -367,12 +413,19 @@ browser roundtrip or the production proxy is configured correctly.
 
 ```bash
 # Backup
-docker compose exec prete-chat-db pg_dump -U chainlit chainlit > chainlit-$(date +%F).sql
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  exec prete-chat-db pg_dump -U chainlit chainlit > chainlit-$(date +%F).sql
 
 # Restore (empty database)
-docker compose exec -T prete-chat-db psql -U chainlit -d chainlit < chainlit-2026-09-18.sql
+docker compose -f docker-compose.yml -f deploy/a2a-tls/docker-compose.a2a-tls.yml \
+  exec -T prete-chat-db psql -U chainlit -d chainlit < chainlit-2026-09-18.sql
 ```
 
 Conversation content and feedback live in this database and in any backups;
 deleting a thread from the UI cascades to its steps, elements and feedback rows.
 Retention is an owner decision (plan §29).
+
+
+For production A2A HTTPS, use the [consolidated TLS overlay](../a2a-tls/README.md)
+with the root Compose file. It configures both the in-process Chainlit supervisor
+and the separate orchestrator service with the HTTPS endpoints and trusted CA.

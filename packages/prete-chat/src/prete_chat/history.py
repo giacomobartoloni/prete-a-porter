@@ -5,11 +5,17 @@ status notices, the welcome message and system prompts never become messages.
 In-session accumulation and resume reconstruction share these helpers.
 """
 
-import ast
 import json
 
 from chat_orchestrator.application import ChatMessage
-from chat_orchestrator.context import effective_preferences, json_object, parse_liturgical_context, stable_preferences
+from chat_orchestrator.context import (
+    context_from_homily_result,
+    context_from_readings_result,
+    json_object,
+    merge_preferences,
+    parse_liturgical_context,
+    stable_preferences,
+)
 
 MODEL_VISIBLE_STEP_TYPES = ("user_message", "assistant_message")
 WELCOME_METADATA_KEY = "welcome"
@@ -23,21 +29,54 @@ def append(turns: list[dict[str, str]], role: str, content: str) -> None:
         turns.append({"role": role, "content": text})
 
 
-def build_messages(turns: list[dict[str, str]], user_text: str, *, context: dict | None = None) -> list[ChatMessage]:
+def build_messages(
+    turns: list[dict[str, str]],
+    user_text: str,
+    *,
+    context: dict | None = None,
+    homily_context: dict | None = None,
+) -> list[ChatMessage]:
     """Build the message list for the next invocation: history + the new turn."""
     messages = [ChatMessage(role=turn["role"], content=turn["content"]) for turn in turns]
-    if valid_context(context):
+    selected = parse_liturgical_context(context)
+    draft = parse_liturgical_context(homily_context)
+    context_parts = []
+    if selected:
+        label = (
+            "Letture selezionate e verificate" if selected.get("readings_source") == "liturgy"
+            else "Identità liturgica selezionata"
+        )
+        context_parts.append(f"{label}: data={selected['date']}, occasione={selected['occasion']}.")
+        if selected.get("liturgical_data"):
+            readings = selected["liturgical_data"]
+            references = {
+                name: value["reference"]
+                for name, value in readings.items()
+                if isinstance(value, dict) and isinstance(value.get("reference"), str)
+            }
+            if references:
+                context_parts.append(f"Riferimenti: {json.dumps(references, ensure_ascii=False)}")
+        context_parts.append(
+            "Per una nuova omelia riutilizza la selezione salvo che l'utente chieda un'altra data o "
+            "celebrazione. Usa get_liturgical_readings quando ti servono i testi e non ricostruirli "
+            "a memoria. Per date relative usa calculate_date; per una data ISO usa esattamente quella."
+        )
+    if draft:
+        context_parts.append(
+            f"Contesto della bozza da rifinire: data={draft['date']}, occasione={draft['occasion']}. "
+            f"Profilo: {json.dumps(draft.get('preferences', {}), ensure_ascii=False)}."
+        )
+        context_parts.append(
+            "Una riscrittura con refine_homily conserva data, occasione, destinatari, tono e lunghezza della bozza. "
+            "Solo una modifica esplicita nel messaggio corrente delle preferenze va in preference_changes. "
+            "Se l'utente richiede una diversa celebrazione o data, usa generate_homily per la nuova omelia."
+        )
+    if context_parts:
         messages.insert(
             0,
             ChatMessage(
                 role="system",
-                content=(
-                    f"Contesto verificato dell'omelia precedente: date={context['date']}, occasion={context['occasion']}. "
-                    f"Profilo precedente: {json.dumps(context.get('preferences', {}), ensure_ascii=False)}. "
-                    "Una riscrittura con refine_homily conserva data, occasione, destinatari e tono. "
-                    "Solo una modifica esplicita nel messaggio corrente di destinatari o tono va in preference_changes. "
-                    "Se l'utente richiede una diversa celebrazione o data, usa generate_homily per la nuova omelia."
-                ),
+                content="\n".join(context_parts),
             ),
         )
     messages.append(ChatMessage(role="user", content=user_text))
@@ -76,62 +115,91 @@ def valid_context(value: object) -> bool:
 
 
 def context_from_result(result: object, *, preferences: object = None) -> dict | None:
-    """Accept only a successful authored homily, never model tool arguments."""
-    if isinstance(result, str) and len(result) <= 100000:
-        try:
-            result = json.loads(result)
-        except ValueError:
-            try:
-                result = ast.literal_eval(result)
-            except (ValueError, SyntaxError, RecursionError):
-                return None
-    if not isinstance(result, dict) or result.get("error"):
-        return None
-    if "output" in result:
-        return context_from_result(result["output"], preferences=preferences)
-    if result.get("status") != "success":
-        return None
-    data = result.get("data")
-    homily = data.get("homily") if isinstance(data, dict) else None
-    if not isinstance(homily, dict):
-        return None
-    context = {"date": homily.get("liturgical_date"), "occasion": homily.get("occasion")}
-    profile = stable_preferences(preferences)
-    if profile:
-        context["preferences"] = profile
-    return parse_liturgical_context(context)
+    """Compatibility helper for successful homily identity and preferences."""
+    return context_from_homily_result(result, {"preferences": preferences})
+
+
+def contexts_from_thread(thread: dict) -> dict[str, dict | None]:
+    """Recover selected readings and the last homily draft from saved steps."""
+    selected = None
+    draft = None
+    steps = sorted(thread.get("steps") or [], key=lambda step: step.get("createdAt") or "")
+    turn_snapshot = None
+    for step in steps:
+        if step.get("type") == "user_message" and turn_snapshot is not None:
+            saved_selection, saved_draft = turn_snapshot
+            selected = _merge_context(saved_selection, selected) if saved_selection else None
+            draft = _merge_context(saved_draft, draft) if saved_draft else None
+            turn_snapshot = None
+        if step.get("type") == "assistant_message":
+            metadata = step.get("metadata") or {}
+            metadata_selection = parse_liturgical_context(metadata.get("liturgical_context"))
+            metadata_draft = parse_liturgical_context(metadata.get("homily_context"))
+            if "homily_context" in metadata:
+                turn_snapshot = (metadata_selection, metadata_draft)
+            if "homily_context" in metadata:
+                if metadata_selection:
+                    selected = _merge_context(metadata_selection, selected)
+            elif metadata_selection:
+                # Legacy metadata recorded the last draft under liturgical_context.
+                # Keep it as a fallback, but do not replace readings recovered from
+                # a successful tool step elsewhere in the thread.
+                if selected is None:
+                    selected = metadata_selection
+                draft = _merge_context(metadata_selection, draft)
+            if metadata_draft:
+                draft = _merge_context(metadata_draft, draft)
+        elif step.get("type") == "tool" and not step.get("isError"):
+            name = step.get("name")
+            inputs = json_object(step.get("input")) or {}
+            if name in {"get_liturgical_readings", "Recupero le letture liturgiche"}:
+                candidate = context_from_readings_result(step.get("output"))
+                if candidate:
+                    selected = candidate
+                continue
+
+            is_refinement = name in {"refine_homily", "Rivedo l'omelia"}
+            candidate = context_from_homily_result(
+                step.get("output"), inputs, source_context=(draft or selected) if is_refinement else selected
+            )
+            if candidate:
+                if (
+                    is_refinement
+                    and draft
+                    and draft["date"] == candidate["date"]
+                    and draft["occasion"] == candidate["occasion"]
+                ):
+                    candidate["preferences"] = merge_preferences(
+                        merge_preferences(candidate.get("preferences", {}), draft.get("preferences", {})),
+                        stable_preferences(inputs.get("preference_changes")),
+                    )
+                draft = candidate
+                if not is_refinement or selected is None or (
+                    selected["date"] == candidate["date"] and selected["occasion"] == candidate["occasion"]
+                ):
+                    selected = _merge_context(candidate, selected)
+    if turn_snapshot is not None:
+        saved_selection, saved_draft = turn_snapshot
+        selected = _merge_context(saved_selection, selected) if saved_selection else None
+        draft = _merge_context(saved_draft, draft) if saved_draft else None
+    return {"liturgical": parse_liturgical_context(selected), "homily": parse_liturgical_context(draft)}
 
 
 def context_from_thread(thread: dict) -> dict | None:
-    """Recover the latest successful profile; old refine defaults cannot reset it."""
-    context = None
-    for step in sorted(thread.get("steps") or [], key=lambda step: step.get("createdAt") or ""):
-        candidate = (step.get("metadata") or {}).get("liturgical_context")
-        if step.get("type") == "assistant_message" and valid_context(candidate):
-            candidate = parse_liturgical_context(candidate)
-            if (
-                context
-                and context["date"] == candidate["date"]
-                and context["occasion"] == candidate["occasion"]
-                and context.get("preferences")
-            ):
-                candidate.setdefault("preferences", context["preferences"])
-            context = candidate
-        elif step.get("type") == "tool" and not step.get("isError"):
-            inputs = json_object(step.get("input")) or {}
-            candidate = context_from_result(step.get("output"), preferences=effective_preferences(inputs))
-            if candidate:
-                is_refinement = step.get("name") in {"refine_homily", "Rivedo l'omelia"}
-                if (
-                    is_refinement
-                    and context
-                    and context["date"] == candidate["date"]
-                    and context["occasion"] == candidate["occasion"]
-                ):
-                    candidate["preferences"] = {
-                        **candidate.get("preferences", {}),
-                        **context.get("preferences", {}),
-                        **stable_preferences(inputs.get("preference_changes")),
-                    }
-                context = candidate
-    return parse_liturgical_context(context)
+    """Compatibility helper returning the last draft context when available."""
+    contexts = contexts_from_thread(thread)
+    return contexts["homily"] or contexts["liturgical"]
+
+
+def _merge_context(candidate: dict, previous: dict | None) -> dict:
+    """Retain richer readings and stable preferences for the same identity."""
+    merged = dict(candidate)
+    if previous and candidate["date"] == previous["date"] and candidate["occasion"] == previous["occasion"]:
+        if not merged.get("liturgical_data") and previous.get("liturgical_data"):
+            merged["liturgical_data"] = previous["liturgical_data"]
+            if previous.get("readings_source") == "liturgy":
+                merged["readings_source"] = "liturgy"
+        merged["preferences"] = merge_preferences(
+            stable_preferences(previous.get("preferences")), stable_preferences(candidate.get("preferences"))
+        )
+    return merged

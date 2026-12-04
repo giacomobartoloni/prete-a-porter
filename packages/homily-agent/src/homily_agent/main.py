@@ -9,15 +9,14 @@ import sys
 import argparse
 import logging
 import os
-from pathlib import Path
 from typing import Any, Dict, Literal, Optional
 
-# Import A2A protocol
-try:
-    from a2a_protocol import create_server
-    HAS_A2A = True
-except ImportError:
-    HAS_A2A = False
+import uvicorn
+
+from prete_agent_support.tls import server_tls_options
+
+from .blocking import run_blocking
+from .sdk import create_homily_app
 
 # Lazy imports to avoid heavy dependencies at startup
 # from .state import HomilyAgentState, LiturgicalReading, UserPreferences
@@ -43,6 +42,7 @@ class HomilyAgentHandler:
         """Initialize the handler."""
         self.retrieval_service: Optional["RetrievalService"] = None
         self.graph = None
+        self._initialization_lock = asyncio.Lock()
 
     def _ensure_initialized(self) -> None:
         """Lazy initialization of services."""
@@ -68,11 +68,10 @@ class HomilyAgentHandler:
         Handle A2A method calls.
 
         Supported methods:
-        - homily.generate: Generate a new homily
-        - homily.refine: Refine an existing homily
-        - homily.adjust_tone: Adjust tone of a homily
+        - generate: Generate a new homily
+        - refine: Refine an existing homily
+        - adjust_tone: Adjust tone of a homily
 
-        Note: agent.ping is handled by A2AServer as a built-in method.
 
         Args:
             method: Agent method name
@@ -84,13 +83,15 @@ class HomilyAgentHandler:
         Raises:
             ValueError: If method unknown or params invalid
         """
-        self._ensure_initialized()
+        async with self._initialization_lock:
+            if self.graph is None:
+                await run_blocking(self._ensure_initialized)
 
-        if method == "homily.generate":
+        if method == "generate":
             return await self._generate_homily(params)
-        elif method == "homily.refine":
+        elif method == "refine":
             return await self._refine_homily(params)
-        elif method == "homily.adjust_tone":
+        elif method == "adjust_tone":
             return await self._adjust_tone(params)
         else:
             raise ValueError(f"Unknown method: {method}")
@@ -120,6 +121,7 @@ class HomilyAgentHandler:
             lit_reading = LiturgicalReading(**liturgical_data)
             if "metadata" not in liturgical_data:
                 lit_reading.metadata.occasion = occasion
+                lit_reading.metadata.date = lit_reading.date
             if lit_reading.occasion != occasion or lit_reading.metadata.occasion != occasion:
                 raise ValueError(
                     f"Liturgical occasion conflict: request={occasion}, "
@@ -151,10 +153,16 @@ class HomilyAgentHandler:
                 "; ".join(validation.get("issues") or ["Homily failed structural validation"])
             )
 
-        return {
+        from .composition import length_warning
+
+        result = {
             "homily": homily_state.generated_homily.model_dump(),
             "sources": homily_state.theological_sources or [],
         }
+        warning = length_warning(homily_state.generated_homily, user_prefs)
+        if warning is not None:
+            result["length_warning"] = warning
+        return result
 
     async def _generate_homily(self, params: Dict[str, Any]) -> Dict[str, Any]:
         try:
@@ -178,46 +186,16 @@ class HomilyAgentHandler:
             raise
 
 
-def _get_contract_path() -> Optional[str]:
-    """Resolve contract path from env var or default relative path."""
-    env_path = os.getenv("AGENT_CONTRACT_PATH")
-    if env_path:
-        return env_path
-    default = Path(__file__).parent.parent.parent.parent / "contracts" / "homily-agent-contract.json"
-    if default.exists():
-        return str(default)
-    logger.warning("Contract file not found via AGENT_CONTRACT_PATH or default path")
-    return None
-
-
-def _get_agent_url() -> Optional[str]:
-    """Resolve agent public URL from env var."""
-    return os.getenv("AGENT_URL")
-
-
-def _get_basic_auth_config() -> dict:
-    return {
-        "basic_auth_username": os.getenv("A2A_BASIC_AUTH_USERNAME"),
-        "basic_auth_password": os.getenv("A2A_BASIC_AUTH_PASSWORD"),
-    }
-
-
 async def serve_http(host: str = "0.0.0.0", port: int = 8002):
-    """Serve A2A requests via HTTP."""
-    if not HAS_A2A:
-        logger.error("A2A protocol not available. Cannot start server.")
-        return
-
-    handler = HomilyAgentHandler()
-    server = create_server(
-        handler=handler,
-        name="homily_agent",
-        contract_path=_get_contract_path(),
-        agent_url=_get_agent_url(),
-        **_get_basic_auth_config(),
+    """Serve the specialist over the official A2A SDK."""
+    agent_url = os.getenv("AGENT_URL") or f"http://localhost:{port}"
+    tls = server_tls_options(agent_url)
+    app = create_homily_app(
+        HomilyAgentHandler(),
+        agent_url=agent_url,
     )
-
-    await server.serve_http(host=host, port=port)
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, **tls))
+    await server.serve()
 
 
 def main():

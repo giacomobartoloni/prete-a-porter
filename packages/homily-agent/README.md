@@ -1,6 +1,6 @@
 # homily-agent
 
-Homily generation agent. Communicates via the standard **Google A2A protocol**.
+Homily generation agent. Communicates via the official **A2A 1.0 Python SDK**.
 
 ## Generation and refinement
 
@@ -10,8 +10,9 @@ and bounded retrieved passages. Refinement sends the complete existing draft and
 new instructions to the model for a substantive rewrite.
 
 `preferences.target_word_count` (50–3000) overrides the legacy length choice.
-Without it, short/medium/long target 650/1100/1600 words. Section content must
-fall within ±15% of the target; headings do not count. `preferences.instructions`
+Without it, short/medium/long target 650/1100/1600 words. The ±15% range is
+a preferred correction target, not a hard acceptance constraint. An explicit
+`max_word_count` is a hard cap on the four section bodies; headings do not count. `preferences.instructions`
 (up to 4000 characters) carries the full request, celebration and example.
 Invalid JSON, blank sections or wrong length receive one corrective attempt.
 For a valid draft with the wrong length, the second call is a focused editor:
@@ -23,12 +24,17 @@ be shortened by removing the minimum necessary complete sentences from the
 introduction and reading reflection. This edit is limited to drafts no more than 40% above the upper word limit.
 The practical example, conclusion, first
 sentences, quoted passages and ambiguous abbreviation boundaries are protected.
-No words are invented and no sentence is cut midstream. If this conservative
-edit cannot reach the range, the request fails. Short or malformed output is
-never repaired this way. Sentence removal is an editorial fallback and does not
+No words are invented and no sentence is cut midstream. Short or malformed output
+is never repaired this way. Sentence removal is an editorial fallback and does not
 guarantee semantic coherence; inspect real output when qualifying a model.
-Persistent invalid output or provider failure returns an error; no template is
-substituted. A valid structure/count is not a theological or factual evaluation.
+If both attempts miss the preferred range, return the closest complete draft that
+respects the explicit cap (including an eligible first draft). An out-of-range
+success includes optional `data.length_warning` with actual and effective target
+word counts; the supervisor discloses the deviation without rewriting the prose.
+No eligible draft yields the structured domain error `invalid_model_output`.
+Provider truncation retains `output_token_limit`; provider exceptions are not
+retried. No template is substituted. A valid structure/count is not a theological
+or factual evaluation.
 
 Retrieved context is limited to 12000 serialized JSON characters (including source labels), at most 2500 per
 passage. Only model-selected source IDs that correspond to supplied passages are
@@ -44,21 +50,22 @@ Runtime limits are explicit and provider-specific tuning is supported:
 | `HOMILY_MAX_OUTPUT_TOKENS` | `4096` | Provider output cap; set within your model's supported ceiling |
 | `HOMILY_OPENAI_REASONING_EFFORT` | unset | Optional reasoning control for a supporting OpenAI-compatible model; never sent to other providers |
 | `HOMILY_OPENAI_JSON_MODE` | `false` | Opt-in `response_format=json_object` for a supporting OpenAI-compatible provider |
-| `HOMILY_REQUEST_TIMEOUT_SECONDS` | `110` | Orchestrator's A2A homily deadline; set greater than two model attempts plus retrieval overhead |
+| `HOMILY_REQUEST_TIMEOUT_SECONDS` | `110` | Client budget; server deadline is five seconds less; include retrieval overhead |
 
 The homily transport makes one HTTP attempt, so a timed-out expensive generation
 is not duplicated automatically. Keep the outer `CHAT_REQUEST_TIMEOUT_SECONDS`
 large enough for the homily call plus orchestration (default 180 seconds).
-A synchronous provider call runs in the LangGraph worker rather than the event
-loop. Cancellation stops the caller promptly but cannot forcibly interrupt an
-already running worker; remaining work is bounded by the configured provider
-timeout and at most one corrective call. A long requested text may exceed a
+The model call uses the native async adapter. Server-owned deadlines cancel the
+operation; a local synchronous retrieval worker retains its admission slot until
+it exits. At most four admitted requests per process; excess requests return
+agent_busy without queueing. Local transport cancellation does not guarantee
+remote computation or billing cancellation. A long requested text may exceed a
 model's output limit: increase the cap only for a supporting model, or request a
 shorter text; truncated/invalid prose is rejected. No setting guarantees a latency
 or model-quality target without measuring the selected provider.
 
 Provider packages for OpenAI-compatible, Anthropic and Google models are installed
-through the existing A2A extras. `TEST_MODE=true` uses deterministic fixture prose
+through the shared prete-agent-support extras. `TEST_MODE=true` uses deterministic fixture prose
 and disables real retrieval/model calls. It tests plumbing, not content quality.
 
 ## Corpus lifecycle and provenance
@@ -77,51 +84,40 @@ the local ONNX MiniLM embedding function; `EMBEDDING_MODEL` on the separate
 sentence-transformers helper does not change this runtime path. Model changes
 require a compatible embedding profile, a separate reindex and quality evaluation.
 
-## Endpoints
+## Endpoints and skills
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/` | Standard A2A JSON-RPC (`message/send`) |
-| `GET` | `/.well-known/agent-card.json` | Agent Card |
-| `GET` | `/tasks/{id}` | Get task status |
-| `GET` | `/tasks` | List tasks |
-| `GET` | `/health` | Health check |
+`POST /` exposes the official SDK JSON-RPC binding with `A2A-Version: 1.0`.
+Use `SendMessage` with a `ROLE_USER` message and one native JSON object in
+`parts[].data`. The operation is `generate`, `refine` or `adjust_tone`.
+Successful replies are direct `ROLE_AGENT` messages with structured
+`status: success`, `data.homily` and `data.sources`. Expected domain failures
+return `status: error`; protocol failures are separate. The Agent Card is at
+`GET /.well-known/agent-card.json`; `GET /health` is public.
 
-## Skills
-
-Callable via `message/send` with text `{"method":"...","params":{}}`:
-
-| Method | Description |
-|---|---|
-| `agent.ping` | Health check, returns pong |
-| `homily.generate` | Generate a homily from liturgical data |
-| `homily.refine` | Refine an existing homily |
-| `homily.adjust_tone` | Adjust tone of a homily |
+Require explicit ISO liturgical date, consistent metadata, complete first
+reading, psalm and Gospel, and a second reading for Sunday Mass. Revision and
+tone adjustment require a nonblank full existing draft. See the [independent
+application contracts](../../contracts/README.md) for examples and the real
+SDK smoke tests; fixture data exercises all three operations without paid calls.
 
 ## Quick Start
 
+Configure the complete Basic Auth pair first. For local fixture execution:
+
 ```bash
-# Start the agent
-uv run python -m homily_agent.main --port 8002
-
-# Ping
-curl -s http://localhost:8002/health
-
-# Generate a homily
-curl -s -X POST http://localhost:8002/ \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": "1",
-    "method": "message/send",
-    "params": {
-      "message": {
-        "role": "user",
-        "parts": [{"text": "{\"method\":\"homily.generate\",\"params\":{\"occasion\":\"mass\"}}"}]
-      }
-    }
-  }'
+uv sync --locked
+TEST_MODE=true uv run --locked python -m homily_agent.main --port 8002
 ```
+
+```bash
+curl -fsS http://localhost:8002/health
+curl -fsS -u "$A2A_BASIC_AUTH_USERNAME:$A2A_BASIC_AUTH_PASSWORD" \
+  http://localhost:8002/.well-known/agent-card.json
+```
+
+Production requires verified HTTPS. The generator and compiled graph now use
+`await generator.generate(...)` and `await graph.ainvoke(...)`; the synchronous
+`run_homily_generation` convenience is only for callers outside an event loop.
 
 ## Docker
 

@@ -113,6 +113,7 @@ class PreferencesContract(ConsumerModel):
     tone: Literal["formal", "conversational", "poetic", "consolatory", "celebratory"] = "formal"
     length: Literal["short", "medium", "long"] = "medium"
     target_word_count: int | None = Field(default=None, ge=50, le=3000, strict=True)
+    max_word_count: int | None = Field(default=None, ge=50, le=3000, strict=True)
     instructions: StrictStr | None = Field(default=None, max_length=4000)
     themes: list[StrictStr] | None = None
     metaphors: list[StrictStr] | None = None
@@ -166,9 +167,15 @@ class GeneratedHomilyContract(ConsumerModel):
     liturgical_date: ISODate
 
 
+class LengthWarningContract(ConsumerModel):
+    target_word_count: Annotated[int, Field(ge=50, le=3000)]
+    actual_word_count: Annotated[int, Field(gt=0)]
+
+
 class HomilyDataContract(ConsumerModel):
     homily: GeneratedHomilyContract
     sources: list[StrictStr]
+    length_warning: LengthWarningContract | None = None
 
 
 class HomilySuccessContract(ConsumerModel):
