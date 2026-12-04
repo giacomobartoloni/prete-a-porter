@@ -29,6 +29,15 @@ def append(turns: list[dict[str, str]], role: str, content: str) -> None:
         turns.append({"role": role, "content": text})
 
 
+def _source_title(context: dict) -> str | None:
+    """Read the title from verified readings, not from assistant prose."""
+    if context.get("readings_source") != "liturgy":
+        return None
+    metadata = (context.get("liturgical_data") or {}).get("metadata")
+    title = metadata.get("liturgical_title") if isinstance(metadata, dict) else None
+    return title if isinstance(title, str) and title.strip() else None
+
+
 def build_messages(
     turns: list[dict[str, str]],
     user_text: str,
@@ -47,6 +56,8 @@ def build_messages(
             else "Identità liturgica selezionata"
         )
         context_parts.append(f"{label}: data={selected['date']}, occasione={selected['occasion']}.")
+        if title := _source_title(selected):
+            context_parts.append(f"Titolo della fonte per le letture selezionate: {json.dumps(title, ensure_ascii=False)}.")
         if selected.get("liturgical_data"):
             readings = selected["liturgical_data"]
             references = {
@@ -66,6 +77,8 @@ def build_messages(
             f"Contesto della bozza da rifinire: data={draft['date']}, occasione={draft['occasion']}. "
             f"Profilo: {json.dumps(draft.get('preferences', {}), ensure_ascii=False)}."
         )
+        if title := _source_title(draft):
+            context_parts.append(f"Titolo della fonte per la bozza: {json.dumps(title, ensure_ascii=False)}.")
         context_parts.append(
             "Una riscrittura con refine_homily conserva data, occasione, destinatari, tono e lunghezza della bozza. "
             "Solo una modifica esplicita nel messaggio corrente delle preferenze va in preference_changes. "

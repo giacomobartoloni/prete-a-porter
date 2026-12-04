@@ -209,8 +209,20 @@ class TestBuildReadingFromScraped:
 
         assert result.metadata.date == "2026-05-19"
         assert result.metadata.season == "Ordinary"
+        assert result.metadata.liturgical_title == scraped["sources"]["evangelizo.ws"]["liturgic_title"]
         assert result.metadata.color == "Green"
         assert result.metadata.year_cycle in ("A", "B", "C")
+
+    @pytest.mark.parametrize("title, expected", [
+        ("Solennità del Natale del Signore (Messa della notte)", "Solennità del Natale del Signore (Messa della notte)"),
+        (None, None),
+        ("   ", None),
+    ])
+    def test_preserves_source_title_without_inventing_one(self, agent, title, expected):
+        scraped = self._make_scraped_data("2026-12-24")
+        scraped["sources"]["evangelizo.ws"]["liturgic_title"] = title
+        result = agent._build_reading_from_scraped(scraped, datetime(2026, 12, 24))
+        assert result.metadata.liturgical_title == expected
 
     def test_builds_reading_with_second_reading(self, agent):
         scraped = self._make_scraped_data()

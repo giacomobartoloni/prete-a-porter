@@ -100,6 +100,9 @@ class LiturgyCache:
             data = json.loads(row[0])
             reading = LiturgicalReading(**data)
             assert_complete_mass_reading(reading)
+            # Refresh pre-title rows lazily; an explicitly unknown title is cacheable.
+            if "liturgical_title" not in reading.metadata.model_fields_set:
+                return None
             return reading
         except (TypeError, ValueError, ValidationError, json.JSONDecodeError, ScraperError):
             self.invalidate(date, occasion)

@@ -47,6 +47,7 @@ async def test_fixture_backed_get_readings_happy(agent_available, occasion):
     assert result.data.first_reading.text.strip()
     assert result.data.psalm.text.strip()
     assert result.data.gospel.text.strip()
+    assert result.data.metadata.liturgical_title == "Mercoledi della VII settimana del Tempo Ordinario"
     # Weekday fixture has no second reading — optional must stay absent/empty-ok.
     assert result.data.second_reading is None
 

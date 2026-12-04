@@ -576,3 +576,16 @@ async def test_valid_bare_string_reference_recovers_text(monkeypatch, wrapper):
     mapped = await tools._with_full_reading_texts(payload, "mass")
     assert mapped["gospel"]["text"] == "vangelo"
     assert mapped["gospel"]["reference"] == "Mc 9,38-40"
+
+
+def test_source_title_survives_mapping_and_verified_context():
+    from chat_orchestrator.context import context_from_readings_result
+
+    payload = deepcopy(_weekday_complete())
+    title = "Solennità del Natale del Signore (Messa della notte)"
+    payload["date"] = payload["metadata"]["date"] = "2026-12-24"
+    payload["metadata"]["liturgical_title"] = title
+    context = context_from_readings_result({"status": "success", "data": payload})
+    assert context["liturgical_data"]["metadata"]["liturgical_title"] == title
+    mapped = tools._map_liturgical_data(context["liturgical_data"])
+    assert mapped["metadata"]["liturgical_title"] == title

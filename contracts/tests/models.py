@@ -29,6 +29,7 @@ class MetadataContract(ConsumerModel):
     color: Nonblank
     year_cycle: Literal["A", "B", "C"]
     sunday_or_weekday: Literal["Sunday", "Weekday"]
+    liturgical_title: StrictStr | None = None
 
 
 class DailyMassDataContract(ConsumerModel):
@@ -128,6 +129,7 @@ class HomilyMetadataInput(TypedDict):
     color: StrictStr
     year_cycle: Literal["A", "B", "C"]
     sunday_or_weekday: Literal["Sunday", "Weekday"]
+    liturgical_title: NotRequired[StrictStr | None]
 
 
 class HomilyReadingInput(TypedDict):

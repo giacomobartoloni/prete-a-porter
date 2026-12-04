@@ -540,3 +540,24 @@ def test_resume_preserves_explicit_draft_length_and_cap():
     result = history.contexts_from_thread(thread)
     assert result["homily"]["preferences"] == {"target_word_count": 240, "max_word_count": 240}
     assert result["homily"]["readings_source"] == "liturgy"
+
+
+def test_source_titles_survive_resume_and_distinguish_selection_from_draft():
+    selected_result = _readings_result("2026-12-25", "testo del giorno")
+    draft_result = _readings_result("2026-12-24", "testo della notte")
+    day_title = "Solennità del Natale del Signore (Messa del giorno)"
+    night_title = "Solennità del Natale del Signore (Messa della notte)"
+    selected_result["data"]["metadata"].update(liturgical_title=day_title, sunday_or_weekday="Weekday")
+    draft_result["data"]["metadata"].update(liturgical_title=night_title, sunday_or_weekday="Weekday")
+    selected = history.context_from_readings_result(selected_result)
+    draft = history.context_from_readings_result(draft_result)
+    contexts = history.contexts_from_thread({"steps": [{
+        "type": "assistant_message", "output": "Omelia",
+        "metadata": {"liturgical_context": selected, "homily_context": draft},
+    }]})
+    messages = history.build_messages([], "Rivedi l'omelia",
+        context=contexts["liturgical"], homily_context=contexts["homily"])
+    assert contexts["liturgical"]["liturgical_data"]["metadata"]["liturgical_title"] == day_title
+    assert contexts["homily"]["liturgical_data"]["metadata"]["liturgical_title"] == night_title
+    assert f'Titolo della fonte per le letture selezionate: "{day_title}"' in messages[0].content
+    assert f'Titolo della fonte per la bozza: "{night_title}"' in messages[0].content
