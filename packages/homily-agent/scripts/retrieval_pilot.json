@@ -1,0 +1,300 @@
+{
+  "schema": 1,
+  "reviewed": false,
+  "notes": "Proposed Italian pilot, not frozen or exhaustive qrels. Review each target against the local edition, group shared passage families in the later holdout split, adjudicate negative cases before changing their judgment. Do not mark reviewed merely because metadata exists.",
+  "cases": [
+    {
+      "id": "REF-01",
+      "category": "reference",
+      "query": "Gen 22,1-14",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Gen",
+          "chapter": 22,
+          "verse_start": 1,
+          "verse_end": 14
+        }
+      ]
+    },
+    {
+      "id": "REF-02",
+      "category": "reference",
+      "query": "Esodo 3:1–6",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Es",
+          "chapter": 3,
+          "verse_start": 1,
+          "verse_end": 6
+        }
+      ]
+    },
+    {
+      "id": "REF-03",
+      "category": "reference",
+      "query": "Mc 4,35-41",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Mc",
+          "chapter": 4,
+          "verse_start": 35,
+          "verse_end": 41
+        }
+      ]
+    },
+    {
+      "id": "REF-04",
+      "category": "reference",
+      "query": "Gv 2,1-11",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Gv",
+          "chapter": 2,
+          "verse_start": 1,
+          "verse_end": 11
+        }
+      ]
+    },
+    {
+      "id": "REF-05",
+      "category": "reference",
+      "query": "CCC §1812",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "CCC",
+          "paragraph_num": 1812
+        }
+      ]
+    },
+    {
+      "id": "REF-06",
+      "category": "reference",
+      "query": "CCC §2447",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "CCC",
+          "paragraph_num": 2447
+        }
+      ]
+    },
+    {
+      "id": "SEM-01",
+      "category": "paraphrase",
+      "query": "Un uomo raccoglie la sfida di offrire il figlio, ma un messaggero lo ferma",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Gen",
+          "chapter": 22,
+          "verse_start": 1,
+          "verse_end": 14
+        }
+      ]
+    },
+    {
+      "id": "SEM-02",
+      "category": "paraphrase",
+      "query": "Un pastore incontra Dio in un arbusto che arde senza consumarsi",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Es",
+          "chapter": 3,
+          "verse_start": 1,
+          "verse_end": 6
+        }
+      ]
+    },
+    {
+      "id": "SEM-03",
+      "category": "paraphrase",
+      "query": "Una barca in pericolo, il maestro dorme e poi calma il vento",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Mc",
+          "chapter": 4,
+          "verse_start": 35,
+          "verse_end": 41
+        }
+      ]
+    },
+    {
+      "id": "SEM-04",
+      "category": "paraphrase",
+      "query": "Durante una festa di nozze le giare vengono riempite e manca il vino",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Gv",
+          "chapter": 2,
+          "verse_start": 1,
+          "verse_end": 11
+        }
+      ]
+    },
+    {
+      "id": "SEM-05",
+      "category": "paraphrase",
+      "query": "Un uomo scende da un albero per accogliere il maestro in casa",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Lc",
+          "chapter": 19,
+          "verse_start": 1,
+          "verse_end": 10
+        }
+      ]
+    },
+    {
+      "id": "SEM-06",
+      "category": "paraphrase",
+      "query": "Due viandanti riconoscono un compagno nel gesto di spezzare il pane",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Lc",
+          "chapter": 24,
+          "verse_start": 13,
+          "verse_end": 35
+        }
+      ]
+    },
+    {
+      "id": "THEME-01",
+      "category": "theme",
+      "query": "Fede, speranza e carità",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "CCC",
+          "paragraph_num": 1812
+        }
+      ]
+    },
+    {
+      "id": "THEME-02",
+      "category": "theme",
+      "query": "Opere di misericordia corporale e spirituale",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "CCC",
+          "paragraph_num": 2447
+        }
+      ]
+    },
+    {
+      "id": "THEME-03",
+      "category": "theme",
+      "query": "Dignità umana e responsabilità verso il prossimo",
+      "judgment": "unjudged",
+      "targets": []
+    },
+    {
+      "id": "THEME-04",
+      "category": "theme",
+      "query": "Il perdono nelle relazioni familiari",
+      "judgment": "unjudged",
+      "targets": []
+    },
+    {
+      "id": "THEME-05",
+      "category": "theme",
+      "query": "Preghiera comunitaria e vita quotidiana",
+      "judgment": "unjudged",
+      "targets": []
+    },
+    {
+      "id": "THEME-06",
+      "category": "theme",
+      "query": "La speranza durante la sofferenza",
+      "judgment": "unjudged",
+      "targets": []
+    },
+    {
+      "id": "COMP-01",
+      "category": "composite",
+      "query": "Omelia per bambini: la paura nella tempesta e la fiducia in Dio",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Mc",
+          "chapter": 4,
+          "verse_start": 35,
+          "verse_end": 41
+        }
+      ]
+    },
+    {
+      "id": "COMP-02",
+      "category": "composite",
+      "query": "Omelia per adulti: la fede che si traduce nelle opere di misericordia",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "CCC",
+          "paragraph_num": 1812
+        },
+        {
+          "source": "CCC",
+          "paragraph_num": 2447
+        }
+      ]
+    },
+    {
+      "id": "COMP-03",
+      "category": "composite",
+      "query": "Omelia: riconoscere Cristo nel pane spezzato e accogliere chi è solo",
+      "judgment": "target",
+      "targets": [
+        {
+          "source": "Bible",
+          "abbreviation": "Lc",
+          "chapter": 24,
+          "verse_start": 13,
+          "verse_end": 35
+        }
+      ]
+    },
+    {
+      "id": "NEG-01",
+      "category": "negative",
+      "query": "Lc 999,1-2",
+      "judgment": "unjudged",
+      "targets": []
+    },
+    {
+      "id": "NEG-02",
+      "category": "negative",
+      "query": "CCC §99999",
+      "judgment": "unjudged",
+      "targets": []
+    },
+    {
+      "id": "NEG-03",
+      "category": "negative",
+      "query": "Gv 999,100-101",
+      "judgment": "unjudged",
+      "targets": []
+    }
+  ]
+}
