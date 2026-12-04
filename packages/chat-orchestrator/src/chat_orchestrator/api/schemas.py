@@ -3,8 +3,7 @@
 The request model deliberately ignores unknown fields: OpenWebUI sends far more
 than the OpenAI minimum (chat_id, session_id, features, variables, files,
 temperature, background_tasks) and rejecting any of them would break the
-connection. ``role`` is a plain string rather than a Literal so that a future
-``tool`` role cannot turn into an HTTP 422.
+connection. The shared ChatMessage model preserves permissive roles.
 """
 
 from typing import Any

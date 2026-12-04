@@ -79,6 +79,13 @@ jobs:
       - name: Verify installed packages
         run: |
           docker run --rm --entrypoint uv prete-ci:${{ matrix.package }} run --frozen python -c "import prete_agent_support, a2a; import importlib.util; assert importlib.util.find_spec('a2a_protocol') is None"
+      - name: Verify conversational runtime isolation
+        if: matrix.package == 'prete-chat' || matrix.package == 'chat-orchestrator'
+        run: |
+          docker run --rm --entrypoint uv prete-ci:${{ matrix.package }} run --frozen python -c "from chat_core.application import run_chat, stream_chat; assert callable(run_chat) and callable(stream_chat)"
+          if [ "${{ matrix.package }}" = "prete-chat" ]; then
+            docker run --rm --entrypoint uv prete-ci:prete-chat run --frozen python -c "import importlib.util; assert importlib.util.find_spec('chat_orchestrator') is None"
+          fi
   compose-config:
     runs-on: ubuntu-latest
     steps:

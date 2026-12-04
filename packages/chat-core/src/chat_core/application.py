@@ -16,9 +16,9 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage
 
-from .models import ChatMessage, ChatPreferences
 from .config import get_chat_timeout_seconds
 from .graph import get_graph
+from .models import ChatMessage, ChatPreferences
 
 NO_RESPONSE: str = "No response"
 RECURSION_LIMIT: int = 15

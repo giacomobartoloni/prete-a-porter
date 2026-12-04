@@ -36,7 +36,7 @@ over HTTP JSON-RPC 2.0.
 ┌──────────────────────────────────────────────────────────────┐
 │                  CHAT ORCHESTRATOR AGENT                      │
 │        Conversation management, workflow coordination         │
-│        FastAPI + LangGraph + WebSocket                        │
+│        Shared LangGraph runtime + separate API adapter       │
 │        packages/chat-core/src/chat_core/                       │
 └──────────┬──────────────────────────────────┬────────────────┘
            │ A2A Protocol                     │ A2A Protocol
@@ -692,7 +692,8 @@ invoke the agent runtime.
 | Location | Path | Files | Layer |
 |----------|------|:-----:|-------|
 | Agent support | `packages/prete-agent-support/tests/` | 4 | Unit |
-| Chat Orchestrator | `packages/chat-orchestrator/tests/` | 19 | Unit |
+| Chat Core | `packages/chat-core/tests/` | Runtime and package boundary | Unit |
+| Chat Orchestrator | `packages/chat-orchestrator/tests/` | HTTP/SSE/WebSocket | Unit |
 | Liturgy Agent | `packages/liturgy-agent/tests/` | 4 | Unit |
 | Homily Agent | `packages/homily-agent/tests/` | 1 | Unit |
 | prete-chat (native UI) | `packages/prete-chat/tests/` | 8 | Unit |
@@ -904,4 +905,5 @@ owner decisions (plan §29).
 | 2026-05-26 | Rewritten for accuracy: corrected config defaults, resolved issue statuses, removed Pinecone/stdio references, added arc42-style sections (constraints, ADRs, quality goals), linked code review report |
 | 2026-09-18 | Client boundary: LibreChat added as a second shell (`deploy/librechat/`) alongside OpenWebUI; `/v1` identity headers and timeout documented; ADR-008 added; stale checkpointer references removed |
 | 2026-09-18 | Native UI: Chainlit service (`packages/prete-chat`) with its own PostgreSQL, password auth, Italian UX, preferences and refinement actions; `application` seam extracted in chat-orchestrator; ADR-009; known issue #15 added; `prete-chat` added to both CI matrices |
+| 2026-12-04 | Extract shared `chat-core` Python runtime; both application adapters depend on it; no new service (ADR-012) |
 | 2026-11-27 | prete-chat becomes the default production UI at `chat.prete-a-porter.dev`; other clients use the `dev` profile and A2A Inspector uses the separate `debug` profile; Google OAuth callback and allowlist operations documented; ADR-010 added |

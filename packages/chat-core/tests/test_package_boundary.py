@@ -2,6 +2,8 @@
 
 import ast
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 
 import chat_core
@@ -25,3 +27,22 @@ def test_core_installed_without_adapters():
 
     assert callable(run_chat) and callable(stream_chat)
     assert ChatMessage(role="user", content="test").role == "user"
+
+
+def test_import_does_not_initialize_runtime():
+    """Import the library in a fresh process without network or database I/O."""
+    script = """
+import logging
+from unittest.mock import patch
+
+handlers = list(logging.getLogger().handlers)
+with (
+    patch("socket.socket.connect", side_effect=AssertionError("network on import")),
+    patch("aiosqlite.connect", side_effect=AssertionError("database on import")),
+):
+    from chat_core import application, graph, rate_limiter
+    assert graph._graph is None
+    assert rate_limiter._rate_limiter is None
+assert logging.getLogger().handlers == handlers
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=30)
