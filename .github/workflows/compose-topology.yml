@@ -51,6 +51,12 @@ jobs:
           }
           port(services, "prete-chat", 3000, 8000)
           port(services, "chat-orchestrator", 8000, 8000)
+          liturgy = services["liturgy-agent"]
+          assert not liturgy.get("env_file")
+          assert set(liturgy["environment"]) == {
+              "DATABASE_PATH", "CACHE_TTL_SECONDS", "EVANGELIZO_BASE_URL",
+              "AGENT_URL", "A2A_BASIC_AUTH_USERNAME", "A2A_BASIC_AUTH_PASSWORD",
+          }
           assert "ports" not in services["prete-chat-db"]
           assert set(services["prete-chat"]["depends_on"]) == {
               "prete-chat-db", "liturgy-agent", "homily-agent",

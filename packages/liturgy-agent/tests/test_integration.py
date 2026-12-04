@@ -188,7 +188,7 @@ class TestBuildReadingFromScraped:
     @pytest.fixture
     def agent(self):
         with patch.object(LiturgyCache, "__init__", return_value=None):
-            a = LiturgyAgent(llm=MagicMock())
+            a = LiturgyAgent()
             a.cache = MagicMock()
             return a
 

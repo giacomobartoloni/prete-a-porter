@@ -10,7 +10,7 @@ This project started as a way to force a conversation about architecture instead
 
 **How to design an inter-agent protocol, then adopt a standard implementation.** The original educational JSON-RPC stack remains in Git history. The current migration uses the official A2A 1.0 Python SDK for wire models, transport, client and server, keeping only application-specific policies and domain contracts. See [ADR-011](docs/adr/0011-official-a2a-sdk.md).
 
-**Three LangGraph patterns in one repo.** The chat orchestrator runs a ReAct loop — call the LLM, pick a tool, execute, repeat. The liturgy agent is a linear pipeline — parse, fetch, format, done. The homily agent uses intent routing — same entry point dispatches to generate, refine, or adjust-tone depending on what the request says. Same library, three different state machine shapes, comparable side by side.
+**Two LangGraph patterns and a deterministic specialist.** The chat orchestrator runs a ReAct loop — call the LLM, pick a tool, execute, repeat. The homily agent uses intent routing to generate, refine, or adjust-tone. Liturgy handles structured A2A requests using ordinary async Python: validate, retrieve, cache, return. An A2A agent does not need an LLM or a graph when deterministic code already solves its task.
 
 **RAG without cloud dependencies.** ChromaDB and sentence-transformers locally. No Pinecone, no OpenAI embeddings. The pipeline is straightforward — parse documents, chunk them, embed them, store them, retrieve them — but it is all self-contained. If you have only used managed vector stores, this shows you what happens underneath.
 
@@ -90,7 +90,7 @@ uses `http://localhost:3000`.
 
 | Variable | Why |
 |---|---|
-| one of `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_API_KEY` | The agents cannot answer without a model. The factory picks the first one set, in that order. |
+| one of `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_API_KEY` | Supervisor and Homily need a model; Liturgy does not. The factory picks the first one set, in that order. |
 | `OPENAI_BASE_URL`, `OPENAI_MODEL_NAME` | Only when using `OPENAI_API_KEY`, including OpenAI-compatible providers. The model name must exist in that provider's catalogue. |
 | `ORCHESTRATOR_API_KEY` | Bearer key required for `/v1/*`; leaving it unset is a deployment misconfiguration and authenticated requests fail loudly. |
 | `A2A_BASIC_AUTH_USERNAME` / `_PASSWORD` | Inter-agent HTTP Basic Auth. |

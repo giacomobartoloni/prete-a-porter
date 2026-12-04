@@ -45,7 +45,7 @@ over HTTP JSON-RPC 2.0.
 ┌──────────────────────────┐  ┌──────────────────────────────┐
 │    LITURGY AGENT         │  │  HOMILY GENERATION AGENT      │
 │  Liturgical data retrieval│  │  Homily content generation   │
-│  LangGraph + LLM         │  │  LangGraph + RAG + ChromaDB  │
+│  Deterministic retrieval │  │  LangGraph + RAG + ChromaDB  │
 │  packages/liturgy-agent/ │  │  packages/homily-agent/       │
 │  SQLite cache            │  │  sentence-transformers        │
 └──────────────────────────┘  └──────────────────────────────┘
@@ -84,7 +84,7 @@ overlay); their accounts and history are not migrated into Chainlit.
 | Chat Orchestrator | FastAPI, LangGraph | `packages/chat-orchestrator/` | 11 Python + 2 utils |
 | Chat Shells | OpenWebUI v0.13.0 and Next.js 14 (`dev` profile); LibreChat v0.8.7 (`dev` profile overlay) | `deploy/`, `docker-compose.yml`, `frontend/` | — |
 | Native UI | Chainlit 2.12.0 + SQLAlchemy/PostgreSQL data layer | `packages/prete-chat/` | 12 Python |
-| Liturgy Agent | LangGraph, BeautifulSoup, SQLite | `packages/liturgy-agent/` | 7 Python + 3 JSON lectionaries |
+| Liturgy Agent | BeautifulSoup, httpx, SQLite | `packages/liturgy-agent/` | Python + 3 JSON lectionaries |
 | Homily Agent | LangGraph, ChromaDB, sentence-transformers | `packages/homily-agent/` | 7 Python + 4 RAG |
 | A2A integration | Official A2A 1.0 SDK, JSON-RPC over HTTP(S) | `packages/prete-agent-support/` | Shared application policies |
 
@@ -95,7 +95,7 @@ overlay); their accounts and history are not migrated into Chainlit.
 | Constraint | Motivation | Impact |
 |-----------|-----------|--------|
 | Python 3.12+ | Async/await, pattern matching, type hints | No Python 3.9 support |
-| LangGraph 0.2+ | State machine orchestration | Agents depend on StateGraph, checkpointer |
+| LangGraph | State machine orchestration | Supervisor and Homily use StateGraph without a persistent checkpointer |
 | ChromaDB + sentence-transformers | Local RAG without cloud dependency | No Pinecone/OpenAI embeddings in production |
 | PostgreSQL (frontend) + SQLite (agents) | Prisma ORM + local agent caching | Schema must be relational for frontend |
 | HTTP-only transport | Microservices deployment | No stdio/gRPC transport implemented |
@@ -277,13 +277,11 @@ graph, which holds no server-side conversation state.
 **Location**: `packages/liturgy-agent/src/liturgy_agent/`
 
 ### Role
-Autonomous liturgical data retrieval and validation specialist. Handles date
-resolution, web scraping with caching, and ritual-specific lectionary data.
+Autonomous deterministic liturgical data retrieval and validation specialist. Receives structured dates and occasions from the supervisor, retrieves cached or upstream readings and serves ritual lectionaries. No model or graph is required.
 
 ### Technology
 - **Runtime**: Python 3.12+, async/await
-- **Framework**: LangGraph (StateGraph)
-- **LLM**: Dynamic via `create_llm()`
+- **Execution**: deterministic async Python; no provider credentials or LangGraph
 - **Scraping**: BeautifulSoup4 + lxml + httpx
 - **Cache**: SQLite with configurable TTL (default 24h)
 - **Protocol**: A2A 1.0 (JSON-RPC over HTTP(S))
@@ -292,11 +290,10 @@ resolution, web scraping with caching, and ritual-specific lectionary data.
 
 | Module | Path | Purpose |
 |--------|------|---------|
-| `state.py` | `liturgy_agent/state.py` | Pydantic models: `LiturgyAgentState`, `LiturgicalReading`, `Reading`, `LiturgicalMetadata` |
+| `state.py` | `liturgy_agent/state.py` | Pydantic models: `LiturgicalReading`, `Reading`, `LiturgicalMetadata` |
 | `cache.py` | `liturgy_agent/cache.py` | SQLite caching with TTL expiration |
 | `scrapers.py` | `liturgy_agent/scrapers.py` | `EvangelizeScraper` + `fetch_liturgical_data()` — Evangelizo.org API |
-| `agent.py` | `liturgy_agent/agent.py` | `LiturgyAgent` — core logic with tools |
-| `graph.py` | `liturgy_agent/graph.py` | `create_liturgy_agent_graph()` — LangGraph state machine |
+| `agent.py` | `liturgy_agent/agent.py` | `LiturgyAgent` — deterministic retrieval and validation |
 | `main.py` | `liturgy_agent/main.py` | A2A server entry point |
 | `sdk.py` | `liturgy_agent/sdk.py` | Domain request validation and SDK executor |
 
@@ -443,12 +440,11 @@ Context Assembly (for LLM prompt)
 
 ### Agent States
 
-Each agent has a LangGraph `State` model:
+The supervisor and Homily have LangGraph state models; Liturgy uses domain models directly:
 
 | Agent | State Class | File |
 |-------|------------|------|
 | Chat Orchestrator | `ChatState` (extends `MessagesState`) | `chat-orchestrator/state.py` |
-| Liturgy Agent | `LiturgyAgentState` | `liturgy-agent/state.py:74` |
 | Homily Agent | `HomilyAgentState` | `homily-agent/state.py:106` |
 
 ### LiturgicalDay
@@ -767,7 +763,7 @@ reference.
 | 10 | Cleanup | `langchain-fireworks` removed — Fireworks now uses `ChatOpenAI` | `llm.py` | **Resolved** (2026-05-26) |
 | 11 | Important | `_format_node` does not persist successful `formatted_text` | `homily-agent/graph.py` | **Partially Resolved** (2026-10-08): errors propagate; successful formatted text remains unused |
 | 12 | Important | `_chunk_text` never terminates if `overlap >= chunk_size` | `homily-agent/rag/retrieval.py:258` | Active |
-| 13 | Important | Raw Pydantic conversion of liturgical dictionaries | `liturgy-agent/agent.py:agent_node` | **Partially Resolved** (2026-10-08): daily upstream shapes/completeness use controlled `ScraperError`, poisoned cache rows invalidate; legacy graph conversion remains |
+| 13 | Important | Raw Pydantic conversion of liturgical dictionaries | `liturgy-agent/agent.py:agent_node` | **Resolved**: daily upstream shapes/completeness use controlled `ScraperError`, poisoned cache rows invalidate; unused legacy graph conversion removed |
 | 14 | Minor | `datetime.utcnow()` deprecated in Python 3.12 | `liturgy-agent/cache.py` | **Resolved** (2026-10-08): cache uses `datetime.now(timezone.utc)` |
 | 15 | Important | Noncanonical occasions in model-built homily requests | `chat-orchestrator/tools.py` | **Resolved** (2026-10-08): sunday/weekday/daily normalize to mass; explicit conflicting nested occasions are rejected |
 
@@ -775,7 +771,7 @@ reference.
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| LLM provider API outage | All agents stop responding | Graceful degradation: cached readings still served, homily generation fails |
+| LLM provider API outage | Supervisor/Homily affected | Direct Liturgy retrieval remains available without a provider |
 | ChromaDB corruption | RAG returns empty results | `reset_collection()` method available; periodic re-indexing |
 | WebSocket connection leak | Orphaned connections consume resources | Heartbeat mechanism not yet implemented (see code review report) |
 | Graph execution timeout | Slow or stuck invocation | Shared `application.run_chat` bounds HTTP/legacy WebSocket turns with `CHAT_REQUEST_TIMEOUT_SECONDS`; adapters return their existing timeout/error frames |

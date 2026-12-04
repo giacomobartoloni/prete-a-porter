@@ -19,14 +19,10 @@ from datetime import datetime
 from typing import Dict, Any
 import logging
 
-from .state import LiturgyAgentState
-from .graph import create_liturgy_agent_graph
-
 import uvicorn
 
 from prete_agent_support.tls import server_tls_options
 
-from prete_agent_support import create_llm
 from .sdk import LiturgyRequestError, create_liturgy_app
 
 
@@ -43,13 +39,8 @@ class LiturgyAgentHandler:
     """
     Handler for Liturgy Agent A2A requests.
     
-    Implements AgentHandler interface for A2A protocol.
+    Executes validated A2A operations without a model or graph.
     """
-    
-    def __init__(self):
-        """Initialize the handler with agent graph."""
-        self.llm = create_llm(strict=False)
-        self.graph = create_liturgy_agent_graph(self.llm)
     
     async def __call__(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -106,84 +97,14 @@ class LiturgyAgentHandler:
                 logger.error(f"Invalid date format: {date_str}")
                 raise ValueError(f"Invalid date format: {date_str}. Use YYYY-MM-DD") from e
 
-        # Create agent
         from .agent import LiturgyAgent
-        from .cache import LiturgyCache
-        from .scrapers import fetch_liturgical_data, ScraperError
 
-        agent = LiturgyAgent(self.llm)
-        cache = agent.cache
-
-        # Handle daily Mass readings (sunday, mass, weekday)
-        if occasion in ["sunday", "mass", "weekday", "daily"]:
-            # Parse date
-            if date_str is None:
-                target_date = datetime.now()
-            else:
-                target_date = datetime.fromisoformat(date_str)
-
-            logger.info(f"Looking for cached readings: date={target_date.strftime('%Y-%m-%d')}, occasion=mass")
-            cached = cache.get(
-                target_date.strftime("%Y-%m-%d"),
-                "mass"
-            )
-            if cached:
-                logger.info("Cache hit for readings: returning cached data.")
-                return {
-                    "status": "success",
-                    "data": cached.model_dump(mode='json'),
-                    "source": "cache"
-                }
-
-            logger.info("Cache miss: scraping external sources for readings.")
-            # Fetch from web sources
-            try:
-                scraped_data = await fetch_liturgical_data(target_date)
-                logger.info(f"Scraping complete. Building reading object. Date: {target_date.strftime('%Y-%m-%d')}. Scraped data keys: {list(scraped_data.keys())}. Values: {[type(v) for v in scraped_data.values()]}")
-                # Create LiturgicalReading from scraped data
-                reading = agent._build_reading_from_scraped(
-                    scraped_data,
-                    target_date
-                )
-
-                # Cache the result (set validates completeness)
-                cache.set(reading)
-                logger.info("Scraped readings cached successfully.")
-
-                return {
-                    "status": "success",
-                    "data": reading.model_dump(mode='json'),
-                    "source": "web"
-                }
-
-            except ScraperError as e:
-                logger.error(f"Scraping error: {e}")
-                return {
-                    "status": "error",
-                    "error": str(e),
-                    "message": "Could not fetch readings from web sources"
-                }
-
-        # Handle special occasions (marriage, baptism, funeral)
-        elif occasion in ["marriage", "baptism", "funeral"]:
-            logger.info(f"Loading lectionary for occasion: {occasion}")
-            # Load from lectionary files
-            lectionary_data = agent._load_lectionary(occasion)
-
-            if not lectionary_data:
-                logger.warning(f"No readings found for occasion: {occasion}")
-                return {
-                    "status": "error",
-                    "error": f"No readings found for occasion: {occasion}"
-                }
-
-            logger.info(f"Returning lectionary readings for occasion: {occasion}")
-            return {
-                "status": "success",
-                "data": lectionary_data,
-                "source": "lectionary"
-            }
-
+        agent = LiturgyAgent()
+        if occasion in {"sunday", "mass", "weekday", "daily"}:
+            return await agent.get_daily_readings(date_str)
+        elif occasion in {"marriage", "baptism", "funeral"}:
+            logger.info("Loading lectionary for occasion: %s", occasion)
+            return await agent.get_occasion_readings(occasion)
         else:
             logger.error(f"Unknown occasion: {occasion}")
             raise ValueError(
@@ -208,7 +129,7 @@ class LiturgyAgentHandler:
         
         # Load lectionary data
         from .agent import LiturgyAgent
-        agent = LiturgyAgent(self.llm)
+        agent = LiturgyAgent()
         
         try:
             lectionary_data = agent._load_lectionary(occasion)
@@ -224,55 +145,6 @@ class LiturgyAgentHandler:
             }
         except FileNotFoundError as e:
             raise LiturgyRequestError(f"No lectionary found for occasion: {occasion}") from e
-    
-    async def _execute_graph(self, state: LiturgyAgentState) -> Dict[str, Any]:
-        """
-        Execute agent graph with given state.
-        
-        Args:
-            state: Initial state
-            
-        Returns:
-            Result dictionary
-        """
-        # Mock result for now
-        # In production, this would invoke the graph:
-        # result = await self.graph.ainvoke(state)
-        
-        return {
-            "status": "success",
-            "date": state.date or datetime.now().strftime("%Y-%m-%d"),
-            "occasion": state.occasion,
-            "readings": {
-                "first_reading": {
-                    "reference": "Genesis 1:26-28, 31a",
-                    "type": "First",
-                    "text": "Then God said: Let us make human beings...",
-                    "source": "evangelizo.org"
-                },
-                "psalm": {
-                    "reference": "Psalm 128:1-2, 3, 4-5",
-                    "type": "Psalm",
-                    "text": "Blessed are all who fear the Lord...",
-                    "source": "evangelizo.org"
-                },
-                "second_reading": {
-                    "reference": "1 John 4:7-12",
-                    "type": "Second",
-                    "text": "Beloved, let us love one another...",
-                    "source": "evangelizo.org"
-                },
-                "gospel": {
-                    "reference": "John 15:9-12",
-                    "type": "Gospel",
-                    "text": "Jesus said to his disciples: As the Father loves me...",
-                    "source": "evangelizo.org"
-                }
-            },
-            "from_cache": False,
-            "cache_key": f"{state.occasion}_{state.date or 'today'}"
-        }
-
 
 async def serve_http(host: str = "0.0.0.0", port: int = 8001):
     """Serve the specialist over the official A2A SDK."""

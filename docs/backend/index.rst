@@ -60,9 +60,8 @@ See ``packages/liturgy-agent/src/liturgy_agent/``. Full details in `AGENTS.md <.
 
     packages/liturgy-agent/src/liturgy_agent/
     ├── __init__.py
-    ├── agent.py          # Agent nodes
-    ├── graph.py          # StateGraph setup
-    ├── state.py          # LiturgyAgentState
+    ├── agent.py          # Deterministic retrieval and validation
+    ├── state.py          # Domain models
     ├── scrapers.py       # Web scraping
     ├── cache.py          # SQLite caching
     └── main.py           # Entry point

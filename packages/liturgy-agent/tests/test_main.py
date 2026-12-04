@@ -7,8 +7,7 @@ async def test_unknown_occasion_advertises_daily(monkeypatch, tmp_path):
     from liturgy_agent.main import LiturgyAgentHandler
 
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "liturgy.db"))
-    handler = LiturgyAgentHandler.__new__(LiturgyAgentHandler)
-    handler.llm = None
+    handler = LiturgyAgentHandler()
     with pytest.raises(ValueError) as error:
         await handler._handle_get_readings({"occasion": "invalid"})
     valid_options = str(error.value).split("Valid options: ")[1].split(", ")
@@ -27,7 +26,6 @@ class TestHandleGetLectionary:
         mock_agent_class.return_value = mock_agent
 
         handler = LiturgyAgentHandler()
-        handler.llm = MagicMock()
 
         with pytest.raises(ValueError, match="No lectionary data found for occasion: marriage"):
             import asyncio
@@ -38,7 +36,6 @@ class TestHandleGetLectionary:
         from liturgy_agent.main import LiturgyAgentHandler
 
         handler = LiturgyAgentHandler()
-        handler.llm = MagicMock()
 
         with pytest.raises(ValueError, match="Missing required parameter: occasion"):
             import asyncio

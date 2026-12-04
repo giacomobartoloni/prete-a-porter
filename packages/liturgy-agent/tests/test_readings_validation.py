@@ -126,7 +126,7 @@ async def test_api_failure_does_not_use_html_fallback() -> None:
 
 
 def test_build_rejects_fallback_shaped_gospel_only(tmp_path) -> None:
-    agent = LiturgyAgent(llm=MagicMock(), cache_db_path=str(tmp_path / "c.db"))
+    agent = LiturgyAgent(cache_db_path=str(tmp_path / "c.db"))
     scraped = {
         "date": "2026-05-19",
         "sources": {
@@ -170,14 +170,13 @@ async def test_upstream_failure_returns_controlled_error_without_cache_insert(
     tmp_path,
 ) -> None:
     db = str(tmp_path / "cache.db")
-    agent = LiturgyAgent(llm=MagicMock(), cache_db_path=db)
-    coro_fn = agent.get_daily_readings.coroutine
+    agent = LiturgyAgent(cache_db_path=db)
 
     with patch(
         "liturgy_agent.agent.fetch_liturgical_data",
         new=AsyncMock(side_effect=ScraperError("upstream down")),
     ):
-        result = await coro_fn(agent, date="2026-05-19")
+        result = await agent.get_daily_readings(date="2026-05-19")
 
     assert result["status"] == "error"
     assert agent.cache.get("2026-05-19", "mass") is None

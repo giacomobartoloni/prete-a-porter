@@ -1,30 +1,11 @@
-"""
-Liturgy Agent - AI agent for retrieving and processing liturgical data.
+"""Deterministic liturgical retrieval, cache and metadata validation."""
 
-This module implements the core agent logic that:
-1. Parses user requests for liturgical information
-2. Fetches data from web sources or cache
-3. Formats responses in structured format
-4. Handles errors with graceful fallbacks
-
-The agent integrates with:
-- State models for type-safe data structures
-- Cache for efficient data retrieval
-- Web scrapers for current liturgical information
-- LangGraph for agent state management
-"""
-
-import asyncio
 import json
 from datetime import date, datetime, timedelta
-from typing import Optional, Literal, Any
+from typing import Optional, Literal
 import logging
 
-from langchain_core.messages import HumanMessage, AIMessage
-from langchain_core.tools import tool
-
 from .state import (
-    LiturgyAgentState,
     LiturgicalReading,
     LiturgicalMetadata,
     Reading
@@ -32,7 +13,6 @@ from .state import (
 from .cache import LiturgyCache
 from .scrapers import (
     fetch_liturgical_data,
-    EvangelizeScraper,
     ScraperError,
     assert_complete_mass_reading,
 )
@@ -41,39 +21,11 @@ logger = logging.getLogger(__name__)
 
 
 class LiturgyAgent:
-    """
-    AI agent for retrieving liturgical information.
-    
-    Provides tools and reasoning for understanding liturgical requests
-    and returning appropriate Mass readings and information.
-    """
-    
-    def __init__(self, llm: Any, cache_db_path: str | None = None):
-        """
-        Initialize the Liturgy Agent.
-        
-        Args:
-            llm: Language model for reasoning and parsing
-            cache_db_path: Optional SQLite path for the readings cache
-        """
-        self.llm = llm
+    """Retrieve and validate structured liturgical data without an LLM."""
+
+    def __init__(self, cache_db_path: str | None = None):
         self.cache = LiturgyCache(db_path=cache_db_path)
-        self.tools = self._setup_tools()
-    
-    def _setup_tools(self):
-        """
-        Set up tools available to the agent.
-        
-        Returns:
-            List of tool definitions
-        """
-        return [
-            self.get_daily_readings,
-            self.get_occasion_readings,
-            self.search_readings,
-        ]
-    
-    @tool
+
     async def get_daily_readings(
         self,
         date: Optional[str] = None
@@ -92,18 +44,21 @@ class LiturgyAgent:
         else:
             target_date = datetime.fromisoformat(date)
         
+        logger.info("Looking for cached readings: date=%s, occasion=mass", target_date.strftime("%Y-%m-%d"))
         # Try cache first (poisoned/incomplete rows are treated as misses)
         cached = self.cache.get(
             target_date.strftime("%Y-%m-%d"),
             "mass"
         )
         if cached:
+            logger.info("Cache hit for readings: returning cached data.")
             return {
                 "status": "success",
-                "data": cached.model_dump(),
+                "data": cached.model_dump(mode="json"),
                 "source": "cache"
             }
         
+        logger.info("Cache miss: scraping external sources for readings.")
         # Fetch from web sources
         try:
             scraped_data = await fetch_liturgical_data(target_date)
@@ -116,10 +71,11 @@ class LiturgyAgent:
             
             # Cache the result
             self.cache.set(reading)
+            logger.info("Scraped readings cached successfully.")
             
             return {
                 "status": "success",
-                "data": reading.model_dump(),
+                "data": reading.model_dump(mode="json"),
                 "source": "web"
             }
         
@@ -131,7 +87,6 @@ class LiturgyAgent:
                 "message": "Could not fetch readings from web sources"
             }
     
-    @tool
     async def get_occasion_readings(
         self,
         occasion: Literal["marriage", "baptism", "funeral"]
@@ -158,51 +113,6 @@ class LiturgyAgent:
             "status": "success",
             "data": lectionary_data,
             "source": "lectionary"
-        }
-    
-    @tool
-    async def search_readings(
-        self,
-        query: str,
-        limit: int = 5
-    ) -> dict:
-        """
-        Search for readings by text or reference.
-        
-        Args:
-            query: Search query (book, chapter, or keyword)
-            limit: Maximum results to return
-            
-        Returns:
-            List of matching readings
-        """
-        # Convert query to standard Bible reference format
-        # e.g., "John 3:16" -> "Jn 3:16"
-        normalized_query = self._normalize_bible_reference(query)
-        
-        results = []
-        
-        # Search all loaded lectionaries
-        for occasion in ["marriage", "baptism", "funeral"]:
-            lectionary = self._load_lectionary(occasion)
-            if not lectionary:
-                continue
-            
-            readings = lectionary.get(occasion, {}).get("general_readings", [])
-            for reading in readings:
-                if self._matches_query(reading, normalized_query):
-                    results.append(reading)
-                    if len(results) >= limit:
-                        return {
-                            "status": "success",
-                            "data": results,
-                            "query": normalized_query
-                        }
-        
-        return {
-            "status": "success",
-            "data": results,
-            "query": normalized_query
         }
     
     def _load_lectionary(self, occasion: str) -> Optional[dict]:
@@ -240,101 +150,6 @@ class LiturgyAgent:
         except Exception as e:
             logger.error(f"Error loading lectionary {occasion}: {e}")
             return None
-    
-    def _normalize_bible_reference(self, query: str) -> str:
-        """
-        Normalize Bible references to standard form.
-        
-        Examples:
-            "John 3:16" -> "Jn 3:16"
-            "Matthew 5:1-12" -> "Mt 5:1-12"
-        
-        Args:
-            query: Raw query string
-            
-        Returns:
-            Normalized reference
-        """
-        # Common abbreviations
-        book_map = {
-            "genesis": "Gn",
-            "exodus": "Ex",
-            "leviticus": "Lv",
-            "numbers": "Nm",
-            "deuteronomy": "Dt",
-            "joshua": "Jos",
-            "judges": "Jdg",
-            "ruth": "Ru",
-            "samuel": "Sm",
-            "kings": "Kgs",
-            "chronicles": "Chr",
-            "ezra": "Ezr",
-            "nehemiah": "Neh",
-            "esther": "Est",
-            "job": "Jb",
-            "psalms": "Ps",
-            "proverbs": "Prv",
-            "ecclesiastes": "Eccl",
-            "isaiah": "Is",
-            "jeremiah": "Jer",
-            "lamentations": "Lam",
-            "ezekiel": "Ez",
-            "daniel": "Dn",
-            "hosea": "Hos",
-            "joel": "Jl",
-            "amos": "Am",
-            "obadiah": "Ob",
-            "jonah": "Jon",
-            "micah": "Mi",
-            "nahum": "Na",
-            "habakkuk": "Hab",
-            "zephaniah": "Zep",
-            "haggai": "Hg",
-            "zechariah": "Zec",
-            "malachi": "Mal",
-            "matthew": "Mt",
-            "mark": "Mk",
-            "luke": "Lk",
-            "john": "Jn",
-            "acts": "Acts",
-            "romans": "Rm",
-            "corinthians": "Cor",
-            "galatians": "Gal",
-            "ephesians": "Eph",
-            "philippians": "Phil",
-            "colossians": "Col",
-            "thessalonians": "Thess",
-            "timothy": "Tm",
-            "titus": "Ti",
-            "philemon": "Phlm",
-            "hebrews": "Heb",
-            "james": "Jas",
-            "peter": "Pt",
-            "john": "Jn",
-            "revelation": "Rv",
-        }
-        
-        normalized = query.lower().strip()
-        for full_name, abbrev in book_map.items():
-            normalized = normalized.replace(full_name, abbrev)
-        
-        return normalized
-    
-    def _matches_query(self, reading: dict, query: str) -> bool:
-        """
-        Check if reading matches query.
-        
-        Args:
-            reading: Reading dictionary with reference and text
-            query: Normalized query string
-            
-        Returns:
-            True if reading matches query
-        """
-        reference = reading.get("reference", "").lower()
-        text = reading.get("text", "").lower()
-        
-        return query in reference or query in text
     
     # -----------------------------------------------------------------
     # Season / colour inference helpers
@@ -506,48 +321,3 @@ class LiturgyAgent:
             source=ev.get("source", "evangelizo.ws"),
         )
         return assert_complete_mass_reading(reading)
-
-
-async def agent_node(
-    state: LiturgyAgentState,
-    llm: Any
-) -> LiturgyAgentState:
-    """
-    Agent processing node for LangGraph integration.
-    
-    This node processes a request through the Liturgy Agent and returns
-    updated state with readings and metadata.
-    
-    Args:
-        state: Current agent state
-        llm: Language model to use
-        
-    Returns:
-        Updated state with results
-    """
-    agent = LiturgyAgent(llm)
-    
-    # Execute the appropriate tool based on occasion type
-    if state.occasion == "mass":
-        result = await agent.get_daily_readings(state.date)
-    elif state.occasion in ("marriage", "baptism", "funeral"):
-        result = await agent.get_occasion_readings(state.occasion)
-    else:
-        result = await agent.search_readings(state.date or "")
-    
-    # Process result and update state
-    if result.get("status") == "success":
-        # Parse the result data
-        data = result.get("data", {})
-        
-        if isinstance(data, dict):
-            reading = LiturgicalReading(**data)
-            state.readings = reading
-            state.error = None
-        else:
-            state.error = "Invalid data format"
-    else:
-        state.error = result.get("error", "Unknown error")
-    
-    return state
-

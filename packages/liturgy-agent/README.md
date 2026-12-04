@@ -1,6 +1,6 @@
 # liturgy-agent
 
-Liturgical data retrieval agent. Communicates via the official **A2A 1.0 Python SDK**.
+Deterministic liturgical data retrieval agent; no LLM or LangGraph runtime is required. Communicates via the official **A2A 1.0 Python SDK**.
 
 ## Endpoints and skills
 
@@ -39,7 +39,7 @@ docker compose up liturgy-agent
 ## Structure
 
 - `src/liturgy_agent/main.py` — Entry point + A2A handler
-- `src/liturgy_agent/agent.py` — LiturgyAgent class + LangGraph tools
+- `src/liturgy_agent/agent.py` — LiturgyAgent class: retrieval, cache and validation
 - `src/liturgy_agent/scrapers.py` — Web scraping (evangelizo.org)
 - `src/liturgy_agent/cache.py` — SQLite cache
 - `src/liturgy_agent/lectionaries/` — JSON lectionary data
