@@ -84,6 +84,16 @@
                       "Weekday"
                     ],
                     "type": "string"
+                  },
+                  "liturgical_title": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -770,6 +780,16 @@
                       "Weekday"
                     ],
                     "type": "string"
+                  },
+                  "liturgical_title": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -1462,6 +1482,16 @@
                       "Weekday"
                     ],
                     "type": "string"
+                  },
+                  "liturgical_title": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [

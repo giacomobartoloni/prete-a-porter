@@ -181,3 +181,34 @@ async def test_upstream_failure_returns_controlled_error_without_cache_insert(
 
     assert result["status"] == "error"
     assert agent.cache.get("2026-05-19", "mass") is None
+
+
+@pytest.mark.parametrize("title", [None, "Solennità del Natale del Signore (Messa della notte)"])
+def test_cache_preserves_explicit_title_or_unknown(tmp_path, title):
+    cache = LiturgyCache(db_path=str(tmp_path / "cache.db"))
+    reading = _complete_mass()
+    reading.metadata.liturgical_title = title
+    cache.set(reading)
+    cached = cache.get(reading.date, "mass")
+    assert cached is not None
+    assert cached.metadata.liturgical_title == title
+    cache.conn.close()
+
+
+def test_pre_title_cache_row_is_refreshed_lazily(tmp_path):
+    cache = LiturgyCache(db_path=str(tmp_path / "cache.db"))
+    reading = _complete_mass()
+    legacy = reading.model_dump_json(exclude={"metadata": {"liturgical_title"}})
+    cache.conn.execute(
+        """INSERT INTO liturgical_cache (date, occasion, data, expires_at)
+        VALUES (?, ?, ?, datetime('now', '+1 day'))""",
+        (reading.date, "mass", legacy),
+    )
+    cache.conn.commit()
+    assert cache.get(reading.date, "mass") is None
+    # Leave the old row in place until successful retrieval replaces it.
+    assert cache.conn.execute("SELECT COUNT(*) FROM liturgical_cache").fetchone()[0] == 1
+    reading.metadata.liturgical_title = "Fixture celebration"
+    cache.set(reading)
+    assert cache.get(reading.date, "mass").metadata.liturgical_title == "Fixture celebration"
+    cache.conn.close()

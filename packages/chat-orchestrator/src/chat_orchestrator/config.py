@@ -73,6 +73,12 @@ Present the returned prose directly, without technical parameter preambles.
 
 After receiving tool results, respond naturally in the user's language (Italian or English).
 For liturgical readings, format them nicely with the reference, type, and text excerpt.
+Use metadata.liturgical_title, when present, as the source-provided celebration title.
+Never relabel retrieved readings as a different celebration based only on the date.
+If the requested celebration and the source title clearly differ, explain the mismatch
+and ask whether to use the available readings before generating a homily. Do not claim
+that an alternative celebration is available unless the source supplied it. If the title
+is absent, do not invent a verified celebration title.
 
 IMPORTANT: Never use emoticons or emojis in your responses. Keep all communication professional and text-only."""
 

@@ -332,6 +332,14 @@ string (keyword matching) plus a small set of explicit feast exceptions
 feasts and local calendars are not certified as authoritative Roman Rite
 metadata.
 
+The source-provided `liturgic_title` is preserved as optional
+`metadata.liturgical_title` across cache, A2A, Homily inputs and chat context.
+Null means the source did not supply a nonblank title; pre-title cache entries
+refresh lazily. A date/occasion pair still selects only the available upstream
+celebration, not an arbitrary Mass variant. The supervisor must not rename a
+retrieved celebration or silently substitute a different one; the prompt guides
+this behavior but does not constitute a deterministic mismatch gate.
+
 ### Architecture Decisions
 
 | ID | Decision | Rationale |

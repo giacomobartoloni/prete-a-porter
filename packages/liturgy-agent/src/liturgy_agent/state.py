@@ -41,6 +41,7 @@ class LiturgicalMetadata(BaseModel):
     color: str
     year_cycle: Literal["A", "B", "C"]
     sunday_or_weekday: Literal["Sunday", "Weekday"]
+    liturgical_title: str | None = None
 
 
 class LiturgicalReading(BaseModel):

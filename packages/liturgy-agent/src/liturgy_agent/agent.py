@@ -491,6 +491,7 @@ class LiturgyAgent:
             color=color,
             year_cycle=year_cycle,
             sunday_or_weekday="Sunday" if date.weekday() == 6 else "Weekday",
+            liturgical_title=liturgic_title if liturgic_title.strip() else None,
         )
 
         reading = LiturgicalReading(

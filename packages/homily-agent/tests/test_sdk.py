@@ -248,10 +248,18 @@ async def test_integral_word_count_and_full_draft_reach_real_model(credentials):
     app = create_homily_app(handler_with(Model()), agent_url=URL)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH) as http:
+            title = "Solennità del Natale del Signore (Messa della notte)"
+            readings = {**READINGS, "date": "2026-12-24", "metadata": {
+                "date": "2026-12-24", "occasion": "mass", "season": "Christmas",
+                "color": "White", "year_cycle": "B", "sunday_or_weekday": "Weekday",
+                "liturgical_title": title,
+            }}
             result = await call(http, operation="refine", existing_draft="complete fixture draft",
+                                liturgical_data=readings,
                                 preferences={"target_word_count": 200, "max_word_count": 200, "tone": "conversational"})
             assert result["status"] == "success"
-            assert result["data"]["homily"]["liturgical_date"] == READINGS["date"]
+            assert result["data"]["homily"]["liturgical_date"] == readings["date"]
+            assert observed[0]["readings"]["metadata"]["liturgical_title"] == title
             assert observed[0]["existing_draft"] == "complete fixture draft"
             assert observed[0]["target_word_count"] == 200
             assert type(observed[0]["target_word_count"]) is int
