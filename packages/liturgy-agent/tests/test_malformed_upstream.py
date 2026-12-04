@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -131,7 +131,7 @@ def test_parse_rejects_malformed_shapes_with_scraper_error(payload, match) -> No
 
 
 def test_build_rejects_numeric_liturgic_title(tmp_path) -> None:
-    agent = LiturgyAgent(llm=MagicMock(), cache_db_path=str(tmp_path / "c.db"))
+    agent = LiturgyAgent(cache_db_path=str(tmp_path / "c.db"))
     with pytest.raises(ScraperError, match="liturgic_title|schema|shape|metadata"):
         agent._build_reading_from_scraped(_malformed_scraped(), datetime(2026, 5, 19))
 
@@ -152,13 +152,12 @@ async def test_all_failed_scrapers_raise_empty_source_error() -> None:
 @pytest.mark.asyncio
 async def test_daily_tool_malformed_title_returns_controlled_error(tmp_path) -> None:
     db = str(tmp_path / "cache.db")
-    agent = LiturgyAgent(llm=MagicMock(), cache_db_path=db)
-    coro = agent.get_daily_readings.coroutine
+    agent = LiturgyAgent(cache_db_path=db)
     with patch(
         "liturgy_agent.agent.fetch_liturgical_data",
         new=AsyncMock(return_value=_malformed_scraped()),
     ):
-        result = await coro(agent, date="2026-05-19")
+        result = await agent.get_daily_readings(date="2026-05-19")
     assert result["status"] == "error"
     assert "AttributeError" not in str(result.get("error", ""))
     assert agent.cache.get("2026-05-19", "mass") is None
@@ -167,16 +166,14 @@ async def test_daily_tool_malformed_title_returns_controlled_error(tmp_path) -> 
 @pytest.mark.asyncio
 async def test_handler_malformed_upstream_returns_error_without_cache(tmp_path) -> None:
     db = str(tmp_path / "cache.db")
-    agent = LiturgyAgent(llm=MagicMock(), cache_db_path=db)
-    handler = LiturgyAgentHandler.__new__(LiturgyAgentHandler)
-    handler.llm = MagicMock()
-    handler.graph = MagicMock()
+    agent = LiturgyAgent(cache_db_path=db)
+    handler = LiturgyAgentHandler()
 
     with patch("liturgy_agent.agent.LiturgyAgent", return_value=agent):
-        import liturgy_agent.scrapers as scrapers_mod
+        import liturgy_agent.agent as agent_mod
 
         with patch.object(
-            scrapers_mod,
+            agent_mod,
             "fetch_liturgical_data",
             new=AsyncMock(return_value=_malformed_scraped()),
         ):
@@ -207,10 +204,8 @@ def test_parse_rejects_non_string_reference_displayed() -> None:
 async def test_handler_malformed_reference_displayed_no_cache(tmp_path) -> None:
     """Real handler path: bad reference_displayed → controlled error, no cache row."""
     db = str(tmp_path / "cache.db")
-    agent = LiturgyAgent(llm=MagicMock(), cache_db_path=db)
-    handler = LiturgyAgentHandler.__new__(LiturgyAgentHandler)
-    handler.llm = MagicMock()
-    handler.graph = MagicMock()
+    agent = LiturgyAgent(cache_db_path=db)
+    handler = LiturgyAgentHandler()
 
     bad_payload = _payload()
     bad_payload["data"]["readings"][0]["reference_displayed"] = {"bad": "shape"}
@@ -222,10 +217,10 @@ async def test_handler_malformed_reference_displayed_no_cache(tmp_path) -> None:
         )
 
     with patch("liturgy_agent.agent.LiturgyAgent", return_value=agent):
-        import liturgy_agent.scrapers as scrapers_mod
+        import liturgy_agent.agent as agent_mod
 
         with patch.object(
-            scrapers_mod,
+            agent_mod,
             "fetch_liturgical_data",
             new=AsyncMock(side_effect=fake_fetch),
         ):

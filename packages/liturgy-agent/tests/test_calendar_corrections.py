@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -12,7 +11,7 @@ from liturgy_agent.agent import LiturgyAgent
 
 @pytest.fixture
 def agent(tmp_path):
-    return LiturgyAgent(MagicMock(), cache_db_path=str(tmp_path / "c.db"))
+    return LiturgyAgent(cache_db_path=str(tmp_path / "c.db"))
 
 
 @pytest.mark.parametrize(

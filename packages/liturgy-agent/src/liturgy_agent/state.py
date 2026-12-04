@@ -1,7 +1,5 @@
 """
-State models for Liturgy Agent.
-
-Defines the LiturgyAgentState for managing liturgical data requests and responses.
+Domain models for liturgical data requests and responses.
 """
 
 from typing import Literal, Optional
@@ -69,23 +67,3 @@ class LiturgicalReading(BaseModel):
     alleluia_verse: Optional[Reading] = None
     cached_at: datetime
     source: str
-
-
-class LiturgyAgentState(BaseModel):
-    """
-    State for the Liturgy Agent.
-    
-    Manages the request and response for liturgical data retrieval.
-    
-    Attributes:
-        date: Target date for readings (ISO format YYYY-MM-DD)
-        occasion: Type of occasion (mass, marriage, baptism, funeral)
-        readings: Retrieved readings (if successful)
-        error: Error message (if request failed)
-        from_cache: Whether the reading came from cache
-    """
-    date: str
-    occasion: Literal["mass", "marriage", "baptism", "funeral"]
-    readings: Optional[LiturgicalReading] = None
-    error: Optional[str] = None
-    from_cache: bool = False

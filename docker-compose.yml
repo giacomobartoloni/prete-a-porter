@@ -52,9 +52,11 @@ services:
       dockerfile: packages/liturgy-agent/Dockerfile
     ports:
       - "127.0.0.1:8001:8001"
-    env_file:
-      - .env
+    # Only the deterministic specialist's configuration; no LLM provider keys.
     environment:
+      - DATABASE_PATH=${DATABASE_PATH:-/app/data/liturgy_cache.db}
+      - CACHE_TTL_SECONDS=${CACHE_TTL_SECONDS:-86400}
+      - EVANGELIZO_BASE_URL=${EVANGELIZO_BASE_URL:-https://publication.evangelizo.ws}
       - AGENT_URL=http://liturgy-agent:8001
       - A2A_BASIC_AUTH_USERNAME=${A2A_BASIC_AUTH_USERNAME:?A2A_BASIC_AUTH_USERNAME is required}
       - A2A_BASIC_AUTH_PASSWORD=${A2A_BASIC_AUTH_PASSWORD:?A2A_BASIC_AUTH_PASSWORD is required}
