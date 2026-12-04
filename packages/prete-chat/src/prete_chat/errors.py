@@ -1,14 +1,14 @@
 """User-facing Italian text and the exception -> outcome mapping.
 
 The wording mirrors ``chat_orchestrator.api.v1``; that module is HTTP-specific
-and importing it would pull FastAPI into this service, so the strings live here
-too. Never render internal details: no stack traces, URLs, credentials or raw
+and the native UI must not depend on the HTTP adapter, so the strings live
+here too. Never render internal details: no stack traces, URLs, credentials or raw
 tool JSON reaches the user.
 """
 
 import asyncio
 
-from chat_orchestrator.rate_limiter import RateLimitResult
+from chat_core.rate_limiter import RateLimitResult
 
 RATE_LIMIT_MESSAGE_IT = "Hai raggiunto il limite di messaggi. Riprova più tardi."
 TIMEOUT_MESSAGE_IT = "La richiesta ha superato il tempo massimo di elaborazione. Riprova tra qualche istante."

@@ -7,7 +7,7 @@ must be repaired here — otherwise homily.generate dies with a pydantic Validat
 
 import pytest
 
-from chat_orchestrator import tools
+from chat_core import tools
 
 VALID_METADATA = {
     "date": "2026-09-20",

@@ -17,8 +17,8 @@ The fake below keeps ``bind_tools`` synchronous and returns ``self``.
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-import chat_orchestrator.graph as graph_mod
-from chat_orchestrator.graph import create_graph, get_graph, reset_graph
+import chat_core.graph as graph_mod
+from chat_core.graph import create_graph, get_graph, reset_graph
 
 
 class _FakeLLM:

@@ -74,6 +74,14 @@ directory.
 
 ### Before switching
 
+When deploying the chat-core extraction (ADR-012), check any external log
+collectors, saved queries or alerts that match Python logger names. Shared
+runtime modules now emit under `chat_core.*` rather than `chat_orchestrator.*`;
+HTTP adapter loggers keep `chat_orchestrator.*`, and Chainlit adapter loggers
+keep `prete_chat.*`. Container/service names and quota paths are unchanged.
+Update external filters for the candidate and retain the old filters for rollback
+as needed.
+
 1. Record the current Git revision, effective Compose file list, project name,
    Caddyfile, and running image IDs/digests. Export that exact project name as
    `COMPOSE_PROJECT_NAME` for every command in this runbook, including commands

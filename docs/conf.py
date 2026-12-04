@@ -5,6 +5,7 @@ import sys
 
 # Add packages to path for autodoc
 sys.path.insert(0, os.path.abspath('../packages/chat-orchestrator/src'))
+sys.path.insert(0, os.path.abspath('../packages/chat-core/src'))
 sys.path.insert(0, os.path.abspath('../packages/liturgy-agent/src'))
 sys.path.insert(0, os.path.abspath('../packages/homily-agent/src'))
 sys.path.insert(0, os.path.abspath('../packages/prete-agent-support/src'))

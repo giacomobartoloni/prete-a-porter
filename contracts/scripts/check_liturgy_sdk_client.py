@@ -2,7 +2,7 @@
 
 import asyncio
 
-from chat_orchestrator.tools import get_lectionary_options, request_liturgical_data
+from chat_core.tools import get_lectionary_options, request_liturgical_data
 
 
 async def main():

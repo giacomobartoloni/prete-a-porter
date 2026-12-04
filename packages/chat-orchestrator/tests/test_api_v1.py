@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
 
-from chat_orchestrator import application
+from chat_core import application
 from chat_orchestrator.api import v1
 from chat_orchestrator.api.schemas import MODEL_ID
 
@@ -23,7 +23,7 @@ def _set_api_key(monkeypatch):
 @pytest.fixture(autouse=True)
 async def _isolate_rate_limiter(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_DB_PATH", ":memory:")
-    import chat_orchestrator.rate_limiter as limiter_mod
+    import chat_core.rate_limiter as limiter_mod
     limiter_mod._rate_limiter = None
     yield
     if limiter_mod._rate_limiter is not None:

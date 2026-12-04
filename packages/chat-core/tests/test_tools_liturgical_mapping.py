@@ -7,7 +7,7 @@ of them, and the homily agent's ``LiturgicalReading`` requires it — a missing
 recover from, so no homily was ever produced through the tool.
 """
 
-from chat_orchestrator.tools import _map_liturgical_data
+from chat_core.tools import _map_liturgical_data
 
 
 def _reading(reference: str) -> dict:

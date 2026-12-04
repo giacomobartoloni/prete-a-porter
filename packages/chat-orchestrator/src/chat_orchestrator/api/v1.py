@@ -14,10 +14,10 @@ from collections.abc import AsyncIterator
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from ..application import is_visible_token, run_chat, stream_chat, to_langchain_messages
-from ..config import get_chat_timeout_seconds, get_llm
-from ..rate_limiter import RateLimitResult, get_rate_limiter
-from ..utils.logging import get_logger
+from chat_core.application import is_visible_token, run_chat, stream_chat, to_langchain_messages
+from chat_core.config import get_chat_timeout_seconds, get_llm
+from chat_core.rate_limiter import RateLimitResult, get_rate_limiter
+from chat_core.utils.logging import get_logger
 from .auth import require_api_key
 from .identity import CallerIdentity, get_caller_identity
 from .schemas import (

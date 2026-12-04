@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from prete_agent_support.sdk_messages import InvalidAgentResult
-from chat_orchestrator import remote_agents, tools
+from chat_core import remote_agents, tools
 
 URL = "http://liturgy.test"
 CARD_PATH = "/.well-known/agent-card.json"

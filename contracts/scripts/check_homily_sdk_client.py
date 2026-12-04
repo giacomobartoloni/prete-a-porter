@@ -2,7 +2,7 @@
 
 import asyncio
 
-from chat_orchestrator.tools import request_homily_generation, request_homily_refinement, request_liturgical_data
+from chat_core.tools import request_homily_generation, request_homily_refinement, request_liturgical_data
 
 
 async def main():

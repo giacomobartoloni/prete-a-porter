@@ -4,6 +4,12 @@ Prête-à-Porter
 
 Welcome to Prête-à-Porter documentation! This is a multi-agent AI system for generating homilies and retrieving liturgical information.
 
+.. warning::
+
+   This Sphinx documentation includes historical architecture and examples.
+   For the current runtime, deployment and verification instructions, use
+   the repository README, AGENTS.md, ADRs and package documentation.
+
 .. toctree::
    :maxdepth: 2
    :caption: Contents:

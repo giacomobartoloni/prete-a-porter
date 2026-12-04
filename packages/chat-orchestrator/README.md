@@ -1,5 +1,7 @@
 # chat-orchestrator
 
+HTTP/SSE/WebSocket adapter for the shared `chat-core` Python runtime. The native UI imports the runtime directly.
+
 Chat orchestration service managing conversation flow and agent coordination.
 
 ## Structure
@@ -9,7 +11,7 @@ Chat orchestration service managing conversation flow and agent coordination.
 
 ## Application seam
 
-`chat_orchestrator.application` is the transport-independent chat execution shared by
+`chat_core.application` is the transport-independent chat execution shared by
 every adapter. It owns message conversion (`to_langchain_messages`, `flatten_content`),
 reply extraction (`extract_reply_text`), the visible-token filter (`is_visible_token`),
 the recursion limit and the per-request timeout.

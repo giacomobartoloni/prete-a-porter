@@ -10,7 +10,7 @@ import uvicorn
 from a2a.server.agent_execution import AgentExecutor
 from a2a.types import AgentSkill, Role
 
-from chat_orchestrator.remote_agents import request_agent
+from chat_core.remote_agents import request_agent
 from prete_agent_support.sdk_messages import structured_message
 from prete_agent_support.sdk_server import create_sdk_app
 from prete_agent_support.tls import client_tls_context, server_tls_options

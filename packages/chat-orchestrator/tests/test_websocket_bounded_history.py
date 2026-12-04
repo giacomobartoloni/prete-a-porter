@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import WebSocketDisconnect
 
-from chat_orchestrator.application import websocket_history_to_messages
+from chat_orchestrator.routes import websocket_history_to_messages
 from chat_orchestrator.routes import _message_loop
 
 
@@ -17,7 +17,7 @@ from chat_orchestrator.routes import _message_loop
 async def _isolate_rate_limiter(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_DB_PATH", ":memory:")
     monkeypatch.setenv("CHAT_REQUEST_TIMEOUT_SECONDS", "1")
-    import chat_orchestrator.rate_limiter as rate_mod
+    import chat_core.rate_limiter as rate_mod
 
     rate_mod._rate_limiter = None
     yield
@@ -124,7 +124,7 @@ async def test_timeout_emits_error_frame_and_allows_later_turn(monkeypatch):
 async def test_quota_still_blocks_before_invocation(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_MESSAGES_PER_HOUR", "1")
     monkeypatch.setenv("RATE_LIMIT_MESSAGES_PER_DAY", "1")
-    import chat_orchestrator.rate_limiter as rate_mod
+    import chat_core.rate_limiter as rate_mod
 
     rate_mod._rate_limiter = None
 

@@ -2,9 +2,9 @@
 
 import pytest
 
-from chat_orchestrator.api.schemas import ChatMessage
-from chat_orchestrator.application import is_visible_token, run_chat, stream_chat
-from chat_orchestrator.graph import reset_graph
+from chat_core.models import ChatMessage
+from chat_core.application import is_visible_token, run_chat, stream_chat
+from chat_core.graph import reset_graph
 
 
 @pytest.fixture(autouse=True)

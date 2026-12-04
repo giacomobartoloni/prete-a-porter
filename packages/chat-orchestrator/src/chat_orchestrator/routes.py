@@ -6,14 +6,39 @@ import json
 import os
 import uuid
 from urllib.parse import parse_qs
+from typing import Any
 
 import jwt
 from fastapi import Request, WebSocket, WebSocketDisconnect
-from .application import run_chat, websocket_history_to_messages
-from .rate_limiter import get_rate_limiter
-from .utils.logging import get_logger, set_correlation_id, clear_correlation_id
+from chat_core.application import run_chat
+from chat_core.models import ChatMessage
+from chat_core.rate_limiter import get_rate_limiter
+from chat_core.utils.logging import get_logger, set_correlation_id, clear_correlation_id
 
 logger = get_logger(__name__)
+
+def websocket_history_to_messages(
+    history: list[dict[str, Any]] | None,
+    text: str,
+) -> list[ChatMessage]:
+    """Build ChatMessages for the legacy WebSocket loop.
+
+    Only ``user`` and ``assistant`` roles are accepted. Missing role defaults
+    to ``user``. Client-supplied ``system`` (or any other) role is coerced to
+    ``user`` so history cannot inject system authority.
+    """
+    messages: list[ChatMessage] = []
+    for entry in history or []:
+        content = entry.get("content")
+        if not content:
+            continue
+        role = entry.get("role") or "user"
+        if role not in ("user", "assistant"):
+            role = "user"
+        messages.append(ChatMessage(role=role, content=content))
+    messages.append(ChatMessage(role="user", content=text))
+    return messages
+
 
 def _get_ws_jwt_secret() -> str:
     secret = os.environ.get("WS_JWT_SECRET")

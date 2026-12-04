@@ -2,7 +2,7 @@
 
 import asyncio
 
-from chat_orchestrator.rate_limiter import RateLimitInfo, RateLimitResult
+from chat_core.rate_limiter import RateLimitInfo, RateLimitResult
 
 from prete_chat import errors
 

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from chat_orchestrator import tools
+from chat_core import tools
 
 
 @pytest.mark.parametrize(
@@ -40,7 +40,7 @@ def test_length_is_unchanged_without_a_clear_global_constraint():
 async def test_current_user_duration_overrides_model_instructions(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     observed = []
 
@@ -82,7 +82,7 @@ async def test_current_user_duration_overrides_model_instructions(monkeypatch):
 async def test_refinement_subpart_word_count_does_not_replace_existing_homily_target(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     observed = []
 

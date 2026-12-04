@@ -25,7 +25,7 @@ from dataclasses import dataclass
 
 from fastapi import Header
 
-from ..utils.logging import get_logger
+from chat_core.utils.logging import get_logger
 
 logger = get_logger(__name__)
 

@@ -36,8 +36,8 @@ over HTTP JSON-RPC 2.0.
 ┌──────────────────────────────────────────────────────────────┐
 │                  CHAT ORCHESTRATOR AGENT                      │
 │        Conversation management, workflow coordination         │
-│        FastAPI + LangGraph + WebSocket                        │
-│        packages/chat-orchestrator/src/chat_orchestrator/      │
+│        Shared LangGraph runtime + separate API adapter       │
+│        packages/chat-core/src/chat_core/                       │
 └──────────┬──────────────────────────────────┬────────────────┘
            │ A2A Protocol                     │ A2A Protocol
            │ (JSON-RPC 2.0 over HTTP)         │ (JSON-RPC 2.0 over HTTP)
@@ -60,7 +60,7 @@ client-boundary spec in `AgentWorklog` for the `/v1/*` contract.
 **Production UI path (2026-11-27).** `packages/prete-chat` (Chainlit 2.12.0) is
 the default Compose UI. Caddy routes `chat.prete-a-porter.dev` to its container
 port 8000; direct local access uses host port 3000. prete-chat **imports
-`chat_orchestrator.application` in-process** — it never speaks the OpenAI API —
+`chat_core.application` in-process** — it never speaks the OpenAI API —
 and calls the agents over A2A. It owns new production accounts and conversation
 history in its PostgreSQL database (`deploy/chainlit/`, ADR-009 and ADR-010).
 The OpenWebUI, LibreChat, and legacy Next.js clients are local development or
@@ -81,7 +81,8 @@ overlay); their accounts and history are not migrated into Chainlit.
 | Layer | Technology | Location | Source Files |
 |-------|-----------|----------|-------------|
 | Frontend | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS | `frontend/` | 20+ TSX files |
-| Chat Orchestrator | FastAPI, LangGraph | `packages/chat-orchestrator/` | 11 Python + 2 utils |
+| Chat Orchestrator | FastAPI | `packages/chat-orchestrator/` | HTTP/SSE/WebSocket adapter |
+| Chat Core | LangGraph | `packages/chat-core/` | Shared in-process runtime |
 | Chat Shells | OpenWebUI v0.13.0 and Next.js 14 (`dev` profile); LibreChat v0.8.7 (`dev` profile overlay) | `deploy/`, `docker-compose.yml`, `frontend/` | — |
 | Native UI | Chainlit 2.12.0 + SQLAlchemy/PostgreSQL data layer | `packages/prete-chat/` | 12 Python |
 | Liturgy Agent | BeautifulSoup, httpx, SQLite | `packages/liturgy-agent/` | Python + 3 JSON lectionaries |
@@ -100,7 +101,7 @@ overlay); their accounts and history are not migrated into Chainlit.
 | PostgreSQL (frontend) + SQLite (agents) | Prisma ORM + local agent caching | Schema must be relational for frontend |
 | HTTP-only transport | Microservices deployment | No stdio/gRPC transport implemented |
 | Basic Auth for A2A | Inter-agent security | Credentials shared via A2A_BASIC_AUTH env vars |
-| Client shells are replaceable | Avoid UI lock-in and duplicated product work | OpenAI-compatible shells use `/v1/*`; the supported Chainlit UI imports `chat_orchestrator.application` in-process. Other shells do not import orchestrator internals |
+| Client shells are replaceable | Avoid UI lock-in and duplicated product work | OpenAI-compatible shells use `/v1/*`; the supported Chainlit UI imports `chat_core.application` in-process. Other shells do not import orchestrator internals |
 
 ---
 
@@ -190,7 +191,9 @@ does not encrypt internal A2A requests.
 
 ## 4. Chat Orchestrator Agent
 
-**Location**: `packages/chat-orchestrator/src/chat_orchestrator/`
+**Location**: `packages/chat-core/src/chat_core/` (runtime), `packages/chat-orchestrator/src/chat_orchestrator/` (HTTP/SSE/WebSocket adapter)
+
+Both application adapters depend on `chat-core`; the library never imports either adapter. No new service or transport is introduced. See [ADR-012](docs/adr/0012-chat-core-extraction.md).
 
 ### Role
 Manages user conversations via WebSocket, coordinates specialized agents via the
@@ -444,7 +447,7 @@ The supervisor and Homily have LangGraph state models; Liturgy uses domain model
 
 | Agent | State Class | File |
 |-------|------------|------|
-| Chat Orchestrator | `ChatState` (extends `MessagesState`) | `chat-orchestrator/state.py` |
+| Chat Orchestrator | `ChatState` (extends `MessagesState`) | `chat-core/state.py` |
 | Homily Agent | `HomilyAgentState` | `homily-agent/state.py:106` |
 
 ### LiturgicalDay
@@ -689,7 +692,8 @@ invoke the agent runtime.
 | Location | Path | Files | Layer |
 |----------|------|:-----:|-------|
 | Agent support | `packages/prete-agent-support/tests/` | 4 | Unit |
-| Chat Orchestrator | `packages/chat-orchestrator/tests/` | 19 | Unit |
+| Chat Core | `packages/chat-core/tests/` | Runtime and package boundary | Unit |
+| Chat Orchestrator | `packages/chat-orchestrator/tests/` | HTTP/SSE/WebSocket | Unit |
 | Liturgy Agent | `packages/liturgy-agent/tests/` | 4 | Unit |
 | Homily Agent | `packages/homily-agent/tests/` | 1 | Unit |
 | prete-chat (native UI) | `packages/prete-chat/tests/` | 8 | Unit |
@@ -703,7 +707,8 @@ invoke the agent runtime.
 cd packages/prete-agent-support && uv run pytest -v
 cd packages/liturgy-agent && uv run python -m pytest -v
 cd packages/homily-agent && uv run python -m pytest -v
-cd packages/chat-orchestrator && uv run pytest -v
+(cd packages/chat-core && uv run pytest -v)
+(cd packages/chat-orchestrator && uv run pytest -v)
 cd packages/prete-chat && uv run pytest -v
 
 # --- Contract tests (static definition, no agents needed) ---
@@ -765,7 +770,7 @@ reference.
 | 12 | Important | `_chunk_text` never terminates if `overlap >= chunk_size` | `homily-agent/rag/retrieval.py:258` | Active |
 | 13 | Important | Raw Pydantic conversion of liturgical dictionaries | `liturgy-agent/agent.py:agent_node` | **Resolved**: daily upstream shapes/completeness use controlled `ScraperError`, poisoned cache rows invalidate; unused legacy graph conversion removed |
 | 14 | Minor | `datetime.utcnow()` deprecated in Python 3.12 | `liturgy-agent/cache.py` | **Resolved** (2026-10-08): cache uses `datetime.now(timezone.utc)` |
-| 15 | Important | Noncanonical occasions in model-built homily requests | `chat-orchestrator/tools.py` | **Resolved** (2026-10-08): sunday/weekday/daily normalize to mass; explicit conflicting nested occasions are rejected |
+| 15 | Important | Noncanonical occasions in model-built homily requests | `chat-core/tools.py` | **Resolved** (2026-10-08): sunday/weekday/daily normalize to mass; explicit conflicting nested occasions are rejected |
 
 ### Technical Risks
 
@@ -807,7 +812,7 @@ trade-offs.
 | ADR-006 | 2026-05-19 | sentence-transformers for embeddings | Local execution, no API costs, deterministic | Limited to smaller models; no access to OpenAI-quality embeddings |
 | ADR-007 | 2026-05-26 | Lazy init RAG in homily agent | ChromaDB + sentence-transformers are heavy (200ms+ startup) | First request is slower; error surfaces at runtime not at import |
 | ADR-008 | 2026-09-18 | Multiple chat shells over one OpenAI-compatible boundary (LibreChat + OpenWebUI + transitional WebSocket) | Shells own generic chat-product concerns; Prête keeps the agent runtime; each shell is independently replaceable | Two UIs to operate; the boundary contract must stay client-neutral; shell-specific auxiliary requests (titles, tags) must be disabled client-side |
-| ADR-009 | 2026-09-18 | Native UI: Chainlit 2.12.0 as a separate service (`packages/prete-chat`) importing the `chat_orchestrator.application` seam in-process, with its own PostgreSQL for users and conversation history | Keeps the OpenAI API as the interoperability boundary; the core never imports Chainlit and stays stateless; the native UI sees LangGraph tool events directly; a UI failure cannot take down `/v1`; dependency drift stays in the app's own lock | One more service and database to operate; the seam (`application.py`) is now the shared execution path and must stay behaviour-neutral for `/v1` |
+| ADR-009 | 2026-09-18 | Native UI: Chainlit 2.12.0 as a separate service (`packages/prete-chat`) importing the `chat_orchestrator.application` seam in-process, with its own PostgreSQL for users and conversation history | Keeps the OpenAI API as the interoperability boundary; the core never imports Chainlit and stays stateless; the native UI sees LangGraph tool events directly; a UI failure cannot take down `/v1`; dependency drift stays in the app's own lock | One more service and database to operate; the seam (`application.py`) is now the shared execution path and must stay behaviour-neutral for `/v1`; package boundary superseded by ADR-012 |
 | ADR-010 | 2026-11-27 | [Make prete-chat the production chat](docs/adr/0010-prete-chat-production-ui.md) | Default Compose and Caddy route use Chainlit at the public chat hostname; legacy frontend, OpenWebUI, and LibreChat remain local development or rollback choices | Existing accounts and conversations are not migrated; each UI retains its own data store |
 | ADR-011 | 2026-11-30 | [Official A2A 1.0 SDK](docs/adr/0011-official-a2a-sdk.md) | Remove duplicated protocol stack; keep domain logic and thin application policies | Coordinated wire cutover; production TLS and TCK gates |
 
@@ -836,7 +841,7 @@ the complete list with detailed reproduction steps and fix recommendations.
 start**: `docker compose up -d --build` · **Production**: root Compose plus
 `deploy/a2a-tls/docker-compose.a2a-tls.yml`.
 
-The default production UI imports `chat_orchestrator.application` **in-process**.
+The default production UI imports `chat_core.application` **in-process**.
 It never calls `/v1/*` and needs no `ORCHESTRATOR_API_KEY`; the core never
 imports Chainlit. Failures are isolated: a UI crash cannot take down the API.
 The base Compose file uses HTTP between agents for local and CI use; production
@@ -846,7 +851,7 @@ requires the TLS overlay and operator-provisioned certificates.
 |---|---|
 | `presentation.py` | Transient progress, lazy timestamped answer, completion-only actions and interruption handling |
 | `app.py` | Chainlit entry point: lifecycle hooks (start/resume/message/settings/stop/logout), starters, quota, one boundary log line per turn |
-| `runner.py` | The only core import surface (`application.stream_chat`, rate limiter) — the test seam |
+| `runner.py` | The streaming and quota seam (`application.stream_chat`, rate limiter) — the test seam |
 | `history.py` | Model-visible history: in-session accumulation and `ThreadDict` reconstruction (user/assistant text only) |
 | `auth.py` | Password auth (bcrypt off the event loop) and optional Google OAuth with verified email, explicit invitations and stable subject binding |
 | `data_layer.py` | `SerializedSQLAlchemyDataLayer`: the bundled layer with statements serialized |
@@ -900,4 +905,5 @@ owner decisions (plan §29).
 | 2026-05-26 | Rewritten for accuracy: corrected config defaults, resolved issue statuses, removed Pinecone/stdio references, added arc42-style sections (constraints, ADRs, quality goals), linked code review report |
 | 2026-09-18 | Client boundary: LibreChat added as a second shell (`deploy/librechat/`) alongside OpenWebUI; `/v1` identity headers and timeout documented; ADR-008 added; stale checkpointer references removed |
 | 2026-09-18 | Native UI: Chainlit service (`packages/prete-chat`) with its own PostgreSQL, password auth, Italian UX, preferences and refinement actions; `application` seam extracted in chat-orchestrator; ADR-009; known issue #15 added; `prete-chat` added to both CI matrices |
+| 2026-12-04 | Extract shared `chat-core` Python runtime; both application adapters depend on it; no new service (ADR-012) |
 | 2026-11-27 | prete-chat becomes the default production UI at `chat.prete-a-porter.dev`; other clients use the `dev` profile and A2A Inspector uses the separate `debug` profile; Google OAuth callback and allowlist operations documented; ADR-010 added |

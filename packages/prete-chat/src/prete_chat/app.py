@@ -10,9 +10,9 @@ import time
 import uuid
 
 import chainlit as cl
-from chat_orchestrator.application import is_visible_token
-from chat_orchestrator.context import parse_liturgical_context
-from chat_orchestrator.utils.logging import configure_logging, get_logger, set_correlation_id
+from chat_core.application import is_visible_token
+from chat_core.context import parse_liturgical_context
+from chat_core.utils.logging import configure_logging, get_logger, set_correlation_id
 
 from prete_chat import actions, auth, config, data_layer, errors, history, labels, preferences, presentation, runner
 

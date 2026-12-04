@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [prete-agent-support, chat-orchestrator, liturgy-agent, homily-agent, prete-chat]
+        package: [prete-agent-support, chat-core, chat-orchestrator, liturgy-agent, homily-agent, prete-chat]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

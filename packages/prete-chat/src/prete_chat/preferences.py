@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from chainlit.input_widget import Select
-from chat_orchestrator.application import ChatPreferences
+from chat_core.models import ChatPreferences
 
 AUDIENCE_ITEMS: dict[str, str] = {
     "Adulti": "adults",
