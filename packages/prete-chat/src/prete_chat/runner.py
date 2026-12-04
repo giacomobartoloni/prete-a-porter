@@ -6,11 +6,10 @@ in one place. The core never imports anything from this package.
 """
 
 from chat_core.application import stream_chat
-from chat_core.models import ChatMessage
 from chat_core.rate_limiter import RateLimitResult, get_rate_limiter
 from prete_chat.config import rate_limit_exempt_emails
 
-__all__ = ["ChatMessage", "RateLimitResult", "check_quota", "stream_chat"]
+__all__ = ["check_quota", "stream_chat"]
 
 
 async def check_quota(user_id: str) -> RateLimitResult:

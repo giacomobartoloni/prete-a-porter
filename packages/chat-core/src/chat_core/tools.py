@@ -16,6 +16,8 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 from langchain_core.tools import tool
 
+from chat_core import remote_agents
+
 logger = logging.getLogger(__name__)
 
 
@@ -706,11 +708,10 @@ async def request_liturgical_data(
         ... )
         >>> print(data["readings"]["gospel"]["reference"])
     """
-    from chat_core.remote_agents import request_agent
 
     requested_date = _normalize_date(date) or _today_iso()
     logger.info(f"Requesting liturgical data: occasion={occasion}, date={requested_date}")
-    result = await request_agent(
+    result = await remote_agents.request_agent(
         os.environ.get("A2A_LITURGY_URL", "http://localhost:8001"),
         {"operation": "get_readings", "occasion": occasion, "date": requested_date},
         timeout=60.0,
@@ -752,10 +753,9 @@ async def get_lectionary_options(occasion: str) -> Dict[str, Any]:
     Raises:
         RuntimeError: If A2A communication fails
     """
-    from chat_core.remote_agents import request_agent
 
     logger.info(f"Requesting lectionary options: occasion={occasion}")
-    result = await request_agent(
+    result = await remote_agents.request_agent(
         os.environ.get("A2A_LITURGY_URL", "http://localhost:8001"),
         {"operation": "get_lectionary", "occasion": occasion},
         timeout=60.0,
@@ -854,7 +854,6 @@ async def request_homily_generation(
     Raises:
         RuntimeError: If A2A communication fails
     """
-    from chat_core.remote_agents import request_homily
     raw_occasions = _explicit_occasions_from_payload(liturgical_data or {})
     try:
         occasion = resolve_request_occasion(occasion, *raw_occasions)
@@ -888,7 +887,7 @@ async def request_homily_generation(
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
 
     mapped.pop("_sunday_or_weekday", None)
-    result = await request_homily(
+    result = await remote_agents.request_homily(
         os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
         {"operation": "generate",
             "liturgical_data": mapped,
@@ -919,7 +918,6 @@ async def request_homily_refinement(
     Returns:
         Dictionary with refined homily
     """
-    from chat_core.remote_agents import request_homily
     if not liturgical_data:
         logger.error("Missing liturgical data for homily refinement")
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
@@ -949,7 +947,7 @@ async def request_homily_refinement(
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}
 
     mapped.pop("_sunday_or_weekday", None)
-    result = await request_homily(
+    result = await remote_agents.request_homily(
         os.environ.get("A2A_HOMILY_URL", "http://localhost:8002"),
         {"operation": "refine",
             "liturgical_data": mapped,
