@@ -982,7 +982,7 @@ async def generate_homily(
             - themes: list of additional themes
             - metaphors: list of metaphors to use
             - analogies: list of analogies to use
-            - parables: list of biblical parables to reference
+            - parables: list of biblical parables to reference; preserve explicitly supplied canonical references in parentheses, never invent a reference
             
     Returns:
         Dictionary with generated homily

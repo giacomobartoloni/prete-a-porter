@@ -7,6 +7,9 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+
+from homily_agent.rag.references import BibleReference, CatechismReference, Reference, metadata_reference
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +36,18 @@ class RetrievedDocument:
     """
     content: str
     source: str
-    score: float
+    score: float | None
     metadata: dict
+    id: str | None = None
+
+
+@dataclass(frozen=True)
+class ReferenceLookupResult:
+    """Stored evidence and nominal coverage; exact matches have no cosine score."""
+
+    documents: tuple[RetrievedDocument, ...]
+    status: Literal["complete", "partial", "not_found"]
+    missing_verses: tuple[int, ...] = ()
 
 
 class RetrievalService:
@@ -73,8 +86,8 @@ class RetrievalService:
         self.client = None
         self.collection = None
 
-    def _ensure_initialized(self) -> None:
-        """Ensure the ChromaDB client and collection are initialized."""
+    def _ensure_client(self) -> None:
+        """Initialize storage independently of the embedding function."""
         if self.client is None:
             if chromadb is None:
                 raise ImportError(
@@ -88,6 +101,9 @@ class RetrievalService:
                 settings=Settings(anonymized_telemetry=False),
             )
 
+    def _ensure_initialized(self) -> None:
+        """Ensure the ChromaDB client and collection are initialized."""
+        self._ensure_client()
         if self.collection is None:
             ef = ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"]) if ONNXMiniLM_L6_V2 is not None else None
             self.collection = self.client.get_or_create_collection(
@@ -158,11 +174,58 @@ class RetrievalService:
                         content=doc,
                         source=metadata.get("source", "unknown"),
                         score=score,
-                        metadata=metadata
+                        metadata=metadata,
+                        id=(results.get("ids") or [[]])[0][i] if i < len((results.get("ids") or [[]])[0]) else None,
                     ))
 
         logger.debug(f"Retrieved {len(documents)} documents for query: {query[:50]}...")
         return documents
+
+    def lookup_reference(self, reference: Reference) -> ReferenceLookupResult:
+        """Read overlapping canonical chunks without creating an index or encoding a query."""
+        self._ensure_client()
+        collection = self.collection
+        if collection is None:
+            collection = self.client.get_collection(self.collection_name, embedding_function=None)
+        if isinstance(reference, BibleReference):
+            clauses = [
+                {"source": "Bible"},
+                {"abbreviation": reference.abbreviation},
+                {"chapter": reference.chapter},
+                {"verse_start": {"$lte": reference.verse_end}},
+                {"verse_end": {"$gte": reference.verse_start}},
+            ]
+        elif isinstance(reference, CatechismReference):
+            clauses = [{"source": "CCC"}, {"paragraph_num": reference.paragraph}]
+        else:
+            raise TypeError("Unsupported reference type")
+        rows = collection.get(where={"$and": clauses}, include=["documents", "metadatas"])
+        documents: list[RetrievedDocument] = []
+        covered: set[int] = set()
+        seen: set[str] = set()
+        for identifier, body, metadata in zip(rows["ids"], rows["documents"], rows["metadatas"], strict=True):
+            actual = metadata_reference(metadata or {})
+            if not isinstance(identifier, str) or not identifier or identifier in seen or not isinstance(body, str) or not body.strip():
+                raise ValueError("Invalid canonical source record")
+            if isinstance(reference, BibleReference) and isinstance(actual, BibleReference):
+                first = max(reference.verse_start, actual.verse_start)
+                last = min(reference.verse_end, actual.verse_end)
+                if actual.abbreviation != reference.abbreviation or actual.chapter != reference.chapter or first > last:
+                    raise ValueError("Canonical source outside requested range")
+                covered.update(range(first, last + 1))
+            elif not isinstance(reference, CatechismReference) or actual != reference:
+                raise ValueError("Canonical source metadata mismatch")
+            seen.add(identifier)
+            documents.append(RetrievedDocument(body, metadata["source"], None, metadata, identifier))
+        documents.sort(key=lambda doc: (doc.metadata.get("verse_start", 0), doc.metadata.get("verse_end", 0), doc.id or ""))
+        missing = (
+            tuple(sorted(set(range(reference.verse_start, reference.verse_end + 1)) - covered))
+            if isinstance(reference, BibleReference) else ()
+        )
+        status: Literal["complete", "partial", "not_found"] = (
+            "not_found" if not documents else "partial" if missing else "complete"
+        )
+        return ReferenceLookupResult(tuple(documents), status, missing)
 
     def get_document_count(self) -> int:
         """

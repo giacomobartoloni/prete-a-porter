@@ -30,7 +30,7 @@ async def test_word_count_and_revision_constraints_reach_specialist_without_retr
         "psalm": {"reference": "Sal 23", "text": "salmo"},
         "gospel": {"reference": "Mt 5", "text": "beati gli operatori di pace"},
     }
-    prefs = {"target_word_count": 200, "instructions": "Riscrivi con una lite tra fratelli", "target_audience": "youth"}
+    prefs = {"target_word_count": 200, "instructions": "Riscrivi con una lite tra fratelli", "target_audience": "youth", "parables": ["Figlio prodigo (Lc 15,11-32)"], "themes": ["CCC §263"]}
     result = await tools.request_homily_refinement(data, "mass", prefs, "Bozza integrale")
     assert result["status"] == "success"
     assert len(observed) == 1

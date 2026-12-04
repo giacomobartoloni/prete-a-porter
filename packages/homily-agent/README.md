@@ -203,3 +203,24 @@ and JSON object mode: two complete browser workflows measured499→220 and503→
 body words after reload. This profile takes longer and one isolated generation
 still exhausted8192 tokens. Treat these as scenario measurements; select supported
 budgets and verify complete workflows for another deployment or model.
+
+
+### Canonical reference retrieval
+
+The existing `parables` and `themes` preferences may contain a supported
+single-chapter reference or one explicit parenthesized locator, such as
+`Figlio prodigo (Lc 15,11-32)` or `CCC §263`. The Homily Agent first looks up
+overlapping stored ranges by metadata, without computing an embedding, then
+adds semantic results independently. No new A2A operation or ingestion is
+required. Unsupported, ambiguous (including bare `Gn`), chapter-only or
+discontinuous locators are not guessed. References are bounded to eight
+distinct locators from the first 32 preference items.
+
+Legacy chunk metadata establishes nominal span coverage, not individual verse
+boundaries. Canonical labels describe the actual stored ranges. Complete
+canonical bodies that fit the existing context budget are supplied first;
+oversized canonical bodies are skipped rather than mislabeled after
+truncation. Existing generic text retains bounded excerpts. A lookup or
+semantic failure does not invalidate evidence obtained by the other path.
+The public sources list remains model-declared attribution to supplied
+evidence, not a guarantee of theological correctness.
