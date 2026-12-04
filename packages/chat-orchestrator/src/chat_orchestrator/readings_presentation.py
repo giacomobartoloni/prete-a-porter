@@ -19,13 +19,13 @@ _LABELS = {
     "full_it": (
         "Letture disponibili per il", "Prima lettura", "Salmo responsoriale",
         "Seconda lettura", "Canto al Vangelo", "Vangelo", "Fonte",
-        "La celebrazione specifica non è indicata dalla fonte.",
+        "Titolo della celebrazione non disponibile nei dati recuperati.",
         "Non è stato possibile recuperare letture complete per la richiesta.",
     ),
     "full_en": (
         "Available readings for", "First reading", "Responsorial psalm",
         "Second reading", "Gospel acclamation", "Gospel", "Source",
-        "The source does not identify the specific celebration.",
+        "The celebration title is unavailable in the retrieved data.",
         "Complete readings could not be retrieved for this request.",
     ),
 }
@@ -84,7 +84,7 @@ def format_readings(result: object, mode: Presentation) -> str:
         return unavailable
     data = context["liturgical_data"]
     readings = json_object(data.get("readings")) or data
-    metadata = data.get("metadata") or {}
+    metadata = json_object(data.get("metadata")) or {}
     title = metadata.get("liturgical_title")
     parts = [f"## {heading} {context['date']}"]
     parts.append(f"**{_literal(title)}**" if _nonblank(title) else unknown_title)

@@ -41,7 +41,8 @@ Liturgical Tools:
 You can call MULTIPLE tools in a single response if needed.
 
 WORKFLOW — follow this order and stop at the end:
-1. For a standalone request to see all Mass readings for a single date, call
+1. For a standalone request to see the Mass readings for a single date (e.g.
+   "quali sono le letture per martedì prossimo?", "readings for tomorrow"), call
    get_liturgical_readings with presentation="full_it" for Italian or "full_en" for English.
    The application will render the complete available texts and finish the turn.
    Do not write a preamble before calling tools. For comparisons, commentary,

@@ -47,7 +47,7 @@ def test_missing_title_and_optional_readings_are_not_invented():
     payload["data"]["second_reading"] = None
     result = format_readings(payload, "full_en")
     assert "Available readings for 2026-12-24" in result
-    assert "The source does not identify the specific celebration." in result
+    assert "The celebration title is unavailable in the retrieved data." in result
     assert "Second reading" not in result
     assert TITLE not in result
 
@@ -116,7 +116,8 @@ def reset_graph():
 def setup_lookup(monkeypatch, mode, result=RESULT):
     model = ScriptedModel(mode)
     monkeypatch.setattr(graph, "get_llm", lambda: model)
-    lookup = AsyncMock(return_value=deepcopy(result))
+    lookup = AsyncMock()
+    lookup.ainvoke.return_value = deepcopy(result)
     monkeypatch.setattr(graph, "TOOLS_REGISTRY", {**graph.TOOLS_REGISTRY,
                         "get_liturgical_readings": lookup})
     return model, lookup
@@ -192,8 +193,10 @@ async def test_direct_mode_after_a_date_tool_skips_only_the_final_model_call(mon
 
     model = DateThenRead("full_it")
     monkeypatch.setattr(graph, "get_llm", lambda: model)
-    date_tool = AsyncMock(return_value=DAY)
-    lookup = AsyncMock(return_value=deepcopy(RESULT))
+    date_tool = AsyncMock()
+    date_tool.ainvoke.return_value = DAY
+    lookup = AsyncMock()
+    lookup.ainvoke.return_value = deepcopy(RESULT)
     monkeypatch.setattr(graph, "TOOLS_REGISTRY", {**graph.TOOLS_REGISTRY,
                         "calculate_date": date_tool, "get_liturgical_readings": lookup})
     reply = await run_chat([ChatMessage(role="user", content=f"Recupera le letture del {DAY}")])
@@ -201,3 +204,11 @@ async def test_direct_mode_after_a_date_tool_skips_only_the_final_model_call(mon
     assert model.calls == 2
     date_tool.ainvoke.assert_awaited_once()
     lookup.ainvoke.assert_awaited_once()
+
+
+def test_invalid_metadata_does_not_invent_a_title():
+    payload = deepcopy(RESULT)
+    payload["data"]["metadata"] = "invalid metadata"
+    answer = format_readings(payload, "full_it")
+    assert "Titolo della celebrazione non disponibile nei dati recuperati." in answer
+    assert TITLE not in answer
