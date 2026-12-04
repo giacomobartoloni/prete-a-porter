@@ -78,7 +78,7 @@ class HomilyGenerator:
         seen: set[str] = set()
         remaining = 11998
         for document in documents:
-            if document.id is not None and document.id in seen:
+            if document.chunk_id is not None and document.chunk_id in seen:
                 continue
             actual = metadata_reference({"source": document.source, **(document.metadata or {})})
             label = source_label(actual) if actual is not None else document.source[:512]
@@ -105,8 +105,8 @@ class HomilyGenerator:
             if not source["content"]:
                 continue
             sources.append(source)
-            if document.id is not None:
-                seen.add(document.id)
+            if document.chunk_id is not None:
+                seen.add(document.chunk_id)
             remaining -= cost
         return sources
 

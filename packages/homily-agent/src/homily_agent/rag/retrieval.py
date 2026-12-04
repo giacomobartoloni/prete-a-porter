@@ -31,14 +31,15 @@ class RetrievedDocument:
     Attributes:
         content: The text content of the document
         source: Source of the document (file name or source name)
-        score: Similarity score (0-1, higher is better)
+        score: Cosine similarity for semantic results; None for deterministic matches
         metadata: Additional metadata about the document
+        chunk_id: Stable stored ID when available
     """
     content: str
     source: str
     score: float | None
     metadata: dict
-    id: str | None = None
+    chunk_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,7 @@ class RetrievalService:
         )
 
         documents = []
+        ids = (results.get("ids") or [[]])[0]
         if results["documents"] and results["documents"][0]:
             for i, doc in enumerate(results["documents"][0]):
                 distances = results.get("distances")
@@ -175,7 +177,7 @@ class RetrievalService:
                         source=metadata.get("source", "unknown"),
                         score=score,
                         metadata=metadata,
-                        id=(results.get("ids") or [[]])[0][i] if i < len((results.get("ids") or [[]])[0]) else None,
+                        chunk_id=ids[i] if i < len(ids) else None,
                     ))
 
         logger.debug(f"Retrieved {len(documents)} documents for query: {query[:50]}...")
@@ -217,7 +219,7 @@ class RetrievalService:
                 raise ValueError("Canonical source metadata mismatch")
             seen.add(identifier)
             documents.append(RetrievedDocument(body, metadata["source"], None, metadata, identifier))
-        documents.sort(key=lambda doc: (doc.metadata.get("verse_start", 0), doc.metadata.get("verse_end", 0), doc.id or ""))
+        documents.sort(key=lambda doc: (doc.metadata.get("verse_start", 0), doc.metadata.get("verse_end", 0), doc.chunk_id or ""))
         missing = (
             tuple(sorted(set(range(reference.verse_start, reference.verse_end + 1)) - covered))
             if isinstance(reference, BibleReference) else ()

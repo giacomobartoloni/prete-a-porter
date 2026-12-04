@@ -1,6 +1,7 @@
 """Canonical lookup uses actual metadata rather than similarity."""
 
 import pytest
+from chromadb.errors import InvalidCollectionException
 
 from homily_agent.rag import retrieval
 from homily_agent.rag.references import BibleReference, CatechismReference, parse_reference, preference_references
@@ -65,9 +66,9 @@ def test_lookup_uses_existing_store_even_if_encoder_constructor_fails(stored, mo
     result = fresh.lookup_reference(BibleReference("Lc", 15, 11, 32))
     assert result.status == "complete"
     assert result.missing_verses == ()
-    assert [doc.id for doc in result.documents] == ["a", "b"]
+    assert [doc.chunk_id for doc in result.documents] == ["a", "b"]
     assert all(doc.score is None for doc in result.documents)
-    assert fresh.lookup_reference(CatechismReference(263)).documents[0].id == "c"
+    assert fresh.lookup_reference(CatechismReference(263)).documents[0].chunk_id == "c"
     assert fresh.lookup_reference(CatechismReference(99999)).status == "not_found"
     assert fresh.lookup_reference(BibleReference("Lc", 999, 1, 2)).status == "not_found"
 
@@ -76,12 +77,12 @@ def test_lookup_reports_gap_not_just_any_overlap(stored):
     result = stored.lookup_reference(BibleReference("Lc", 15, 30, 34))
     assert result.status == "partial"
     assert result.missing_verses == (33, 34)
-    assert [doc.id for doc in result.documents] == ["b"]
+    assert [doc.chunk_id for doc in result.documents] == ["b"]
 
 
 def test_lookup_does_not_create_a_missing_collection(tmp_path, monkeypatch):
     monkeypatch.setattr(retrieval, "ONNXMiniLM_L6_V2", lambda **kwargs: LocalEmbedding())
     service = retrieval.RetrievalService(persist_directory=str(tmp_path / "empty"))
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidCollectionException):
         service.lookup_reference(CatechismReference(263))
     assert service.client.list_collections() == []
