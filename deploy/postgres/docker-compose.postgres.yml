@@ -1,0 +1,25 @@
+# Opt-in fresh database foundation. No legacy volume is mounted.
+services:
+  shared-postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: preteaporter
+      POSTGRES_PASSWORD: ${SHARED_POSTGRES_ADMIN_PASSWORD:?required}
+      CHAINLIT_DB_PASSWORD: ${PRETE_CHAT_DB_PASSWORD:?required}
+      RAG_READER_PASSWORD: ${RAG_READER_PASSWORD:?required}
+      RAG_WRITER_PASSWORD: ${RAG_WRITER_PASSWORD:?required}
+    volumes:
+      - shared-postgres-data:/var/lib/postgresql/data
+      - ./deploy/postgres/bootstrap.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
+      - ./deploy/chainlit/init.sql:/opt/prete/chainlit.sql:ro
+    networks:
+      - preteaporter-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d preteaporter -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+volumes:
+  shared-postgres-data:
