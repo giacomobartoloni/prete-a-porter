@@ -1,7 +1,7 @@
 # prete-chat
 
 Chainlit native conversational UI for Prête-à-Porter. The service **imports the
-`chat-orchestrator` application seam in-process**, so chat execution has one
+`chat-core` application seam in-process**, so chat execution has one
 implementation shared with the OpenAI-compatible `/v1` surface, and the core
 never depends on Chainlit.
 
@@ -124,7 +124,7 @@ Chainlit bump. Revisit only if a string actually needs changing.
 
 The composer's settings panel pins three conversation preferences (Destinatari,
 Tono, Lunghezza): Italian labels in `preferences.py`, core values submitted to
-`chat_orchestrator.application.ChatPreferences`. The selection becomes one
+`chat_core.models.ChatPreferences`. The selection becomes one
 deterministic line in the invocation's system prompt; nothing is persisted by
 the core and an untouched panel pins nothing. Changed settings persist with the
 thread (Chainlit session metadata) and are restored on resume.

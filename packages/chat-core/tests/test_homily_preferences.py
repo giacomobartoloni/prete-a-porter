@@ -3,12 +3,12 @@
 
 import pytest
 
-from chat_orchestrator import tools
+from chat_core import tools
 
 
 @pytest.mark.asyncio
 async def test_word_count_and_revision_constraints_reach_specialist_without_retries(monkeypatch):
-    from chat_orchestrator import remote_agents
+    from chat_core import remote_agents
 
     observed = []
 
@@ -49,7 +49,7 @@ async def test_refinement_keeps_authoritative_date_even_if_model_changes_year(mo
 
     from langchain_core.messages import AIMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     observed = []
 
@@ -92,7 +92,7 @@ async def test_new_generation_updates_context_before_refinement_in_same_turn(mon
 
     from langchain_core.messages import AIMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     seen = []
 
@@ -142,7 +142,7 @@ async def test_new_generation_updates_context_before_refinement_in_same_turn(mon
     ],
 )
 def test_invalid_adapter_context_is_ignored(value):
-    from chat_orchestrator.context import parse_liturgical_context
+    from chat_core.context import parse_liturgical_context
 
     assert parse_liturgical_context(value) is None
 
@@ -159,7 +159,7 @@ def test_invalid_adapter_context_is_ignored(value):
 async def test_refinement_inherits_audience_unless_explicitly_changed(monkeypatch, changes, ui, expected):
     from langchain_core.messages import AIMessage
 
-    from chat_orchestrator import graph, tools
+    from chat_core import graph, tools
 
     observed = []
 
@@ -193,7 +193,7 @@ async def test_refinement_inherits_audience_unless_explicitly_changed(monkeypatc
 
 
 def test_context_keeps_valid_stable_preferences_only():
-    from chat_orchestrator.context import parse_liturgical_context
+    from chat_core.context import parse_liturgical_context
 
     context = parse_liturgical_context(
         {
@@ -215,7 +215,7 @@ def test_context_keeps_valid_stable_preferences_only():
 async def test_recoverable_preference_strings_cannot_bypass_profile_pin(monkeypatch, raw):
     from langchain_core.messages import AIMessage
 
-    from chat_orchestrator import graph, tools
+    from chat_core import graph, tools
 
     seen = []
 
@@ -256,7 +256,7 @@ async def test_explicit_change_removes_obsolete_ui_override_in_same_turn(monkeyp
 
     from langchain_core.messages import AIMessage
 
-    from chat_orchestrator import graph, tools
+    from chat_core import graph, tools
 
     seen = []
 
@@ -293,7 +293,7 @@ async def test_explicit_change_removes_obsolete_ui_override_in_same_turn(monkeyp
 async def test_failed_refinement_never_changes_profile_or_ui_overrides(monkeypatch):
     from langchain_core.messages import AIMessage
 
-    from chat_orchestrator import graph, tools
+    from chat_core import graph, tools
 
     async def fail(*args):
         return {"error": "Model unavailable"}
@@ -349,7 +349,7 @@ def _full_reading_context(day: str, gospel: str) -> dict:
 def _freeze_today(monkeypatch, value: str = "2026-12-03") -> None:
     from datetime import datetime
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     class FrozenDateTime(datetime):
         @classmethod
@@ -366,7 +366,7 @@ async def test_generation_reuses_selected_readings_before_liturgy_call(monkeypat
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     selected = _full_reading_context("2026-12-06", "Vangelo di domenica prossima")
     today = tools._today_iso()
@@ -427,7 +427,7 @@ async def test_explicit_natural_date_wins_over_relative_calculation(monkeypatch)
 
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     old = _full_reading_context("2026-12-06", "Vangelo precedente")
@@ -495,7 +495,7 @@ async def test_multiple_explicit_reading_dates_are_matched_to_their_own_context(
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo del 6 dicembre")
@@ -547,7 +547,7 @@ async def test_multiple_explicit_reading_dates_are_matched_to_their_own_context(
 async def test_comparison_across_tool_rounds_fetches_each_requested_date(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo del 6 dicembre")
@@ -611,7 +611,7 @@ async def test_unrelated_or_failed_date_resolution_does_not_replace_selected_rea
 
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     selected = _full_reading_context("2026-12-06", "Vangelo del 6 dicembre")
     today = tools._today_iso()
@@ -659,7 +659,7 @@ async def test_generation_does_not_replace_requested_ritual_readings_with_mass_c
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     mass = _full_reading_context("2026-12-06", "Vangelo della domenica")
     ritual_data = {
@@ -706,7 +706,7 @@ async def test_refinement_stays_with_its_draft_after_a_ritual_selection(monkeypa
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     draft = _full_reading_context("2026-12-06", "Vangelo della bozza")
     observed = []
@@ -751,7 +751,7 @@ async def test_generation_does_not_fall_back_to_old_readings_when_requested_date
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     old = _full_reading_context("2026-12-06", "Vangelo precedente")
     calls = []
@@ -796,7 +796,7 @@ async def test_failed_natural_date_fetch_cannot_generate_with_old_or_relabelled_
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     old = _full_reading_context("2026-12-06", "Vangelo del 6 dicembre")
     supplied = _full_reading_context(generation_date, "Testo dal payload del modello")
@@ -853,7 +853,7 @@ async def test_generation_pins_selected_readings_when_user_does_not_request_a_ne
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     old = _full_reading_context("2026-12-06", "Vangelo selezionato")
     fresh = _full_reading_context("2026-12-13", "Vangelo del 13 dicembre")
@@ -891,7 +891,7 @@ async def test_generation_pins_selected_readings_when_user_does_not_request_a_ne
 async def test_mass_today_does_not_reuse_a_different_selected_sunday(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     today = tools._today_iso()
@@ -930,7 +930,7 @@ async def test_mass_today_does_not_reuse_a_different_selected_sunday(monkeypatch
 async def test_implicit_relative_today_result_does_not_replace_selected_readings(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     today = tools._today_iso()
@@ -971,7 +971,7 @@ async def test_implicit_relative_today_result_does_not_replace_selected_readings
 async def test_invalid_explicit_date_is_sent_to_liturgy_validation(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
     calls = []
@@ -1008,7 +1008,7 @@ async def test_invalid_explicit_date_is_sent_to_liturgy_validation(monkeypatch):
 async def test_explicit_natural_date_matching_today_does_not_reuse_another_selection(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-03")
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -1044,7 +1044,7 @@ async def test_explicit_natural_date_matching_today_does_not_reuse_another_selec
 async def test_natural_date_comparison_fetches_each_requested_date_across_rounds(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-03")
     calls = []
@@ -1088,7 +1088,7 @@ async def test_generation_uses_the_second_verified_comparison_date(monkeypatch, 
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-03")
     user_text = (
@@ -1162,7 +1162,7 @@ async def test_example_date_does_not_override_selected_readings(monkeypatch):
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
     calls = []
@@ -1203,7 +1203,7 @@ async def test_later_discourse_date_does_not_replace_requested_readings(monkeypa
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-03")
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -1265,7 +1265,7 @@ async def test_generation_requires_retrieved_readings_for_explicit_new_date(monk
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     old = _full_reading_context("2026-12-06", "Vangelo precedente")
     fresh = _full_reading_context("2026-12-13", "Vangelo richiesto")
@@ -1304,7 +1304,7 @@ async def test_generation_requires_retrieved_readings_for_explicit_new_date(monk
 
 
 def test_current_date_is_treated_as_a_default_unless_the_user_requested_it():
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     context = _full_reading_context("2099-12-06", "Vangelo selezionato")
     today = tools._today_iso()
@@ -1317,7 +1317,7 @@ def test_current_date_is_treated_as_a_default_unless_the_user_requested_it():
 
 
 def test_today_is_explicit_only_when_tied_to_a_readings_request():
-    from chat_orchestrator.context import is_today_readings_request
+    from chat_core.context import is_today_readings_request
 
     assert is_today_readings_request("Quali sono le letture di oggi?")
     assert is_today_readings_request("Prepara un'omelia per la Messa di oggi")
@@ -1329,7 +1329,7 @@ def test_today_is_explicit_only_when_tied_to_a_readings_request():
 async def test_explicit_iso_date_can_replace_selected_readings(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     old = _full_reading_context("2026-12-06", "Vangelo precedente")
     fresh = _full_reading_context("2026-12-13", "Vangelo del 13 dicembre")
@@ -1364,7 +1364,7 @@ async def test_explicit_iso_date_can_replace_selected_readings(monkeypatch):
 async def test_explicit_date_fills_a_missing_reading_tool_date(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -1398,7 +1398,7 @@ async def test_explicit_date_fills_a_missing_reading_tool_date(monkeypatch):
 async def test_explicit_iso_date_still_overrides_after_a_preliminary_tool(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -1464,7 +1464,7 @@ async def test_explicit_iso_date_still_overrides_after_a_preliminary_tool(monkey
 async def test_later_today_reading_is_preserved_in_a_comparison(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     today = tools._today_iso()
@@ -1513,7 +1513,7 @@ async def test_later_today_reading_is_preserved_in_a_comparison(monkeypatch):
 async def test_explicit_iso_date_overrides_one_model_supplied_reading_date(monkeypatch, model_date):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -1560,7 +1560,7 @@ async def test_failed_reading_keeps_effective_date_and_successful_retry_unblocks
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -1667,7 +1667,7 @@ async def test_failed_reading_keeps_effective_date_and_successful_retry_unblocks
 async def test_failed_requested_date_cannot_be_replaced_by_model_fallback(monkeypatch, user_text):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     calls = []
@@ -1707,7 +1707,7 @@ async def test_failed_requested_date_cannot_be_replaced_by_model_fallback(monkey
 async def test_today_reading_retry_stays_on_today(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     today = "2026-12-03"
@@ -1746,7 +1746,7 @@ async def test_today_reading_retry_stays_on_today(monkeypatch):
 def test_requested_reading_dates_uses_the_graph_clock_for_today(monkeypatch):
     from datetime import date as real_date
 
-    from chat_orchestrator import context
+    from chat_core import context
 
     class HostDate:
         @classmethod
@@ -1764,7 +1764,7 @@ def test_requested_reading_dates_uses_the_graph_clock_for_today(monkeypatch):
 
 
 def test_reading_ordinals_do_not_turn_one_explicit_sunday_into_two_dates():
-    from chat_orchestrator.context import pinned_reading_date, requested_reading_dates
+    from chat_core.context import pinned_reading_date, requested_reading_dates
 
     user_text = "Confronta la prima e la seconda lettura di domenica 2026-12-06"
     tool_calls = [{"name": "get_liturgical_readings", "args": {"date": "2026-12-03"}}]
@@ -1774,7 +1774,7 @@ def test_reading_ordinals_do_not_turn_one_explicit_sunday_into_two_dates():
 
 
 def test_multiple_explicit_reading_dates_remain_distinct():
-    from chat_orchestrator.context import pinned_reading_date, requested_reading_dates
+    from chat_core.context import pinned_reading_date, requested_reading_dates
 
     user_text = "Confronta le letture del 2026-12-06 e del 2026-12-25"
     tool_calls = [
@@ -1798,13 +1798,13 @@ def test_multiple_explicit_reading_dates_remain_distinct():
     ],
 )
 def test_scripture_references_do_not_become_a_second_celebration_date(user_text):
-    from chat_orchestrator.context import pinned_reading_date
+    from chat_core.context import pinned_reading_date
 
     assert pinned_reading_date(user_text, today="2026-12-03") == "2026-12-06"
 
 
 def test_comparing_reading_texts_for_one_celebration_keeps_one_explicit_date():
-    from chat_orchestrator.context import pinned_reading_date, requested_reading_dates
+    from chat_core.context import pinned_reading_date, requested_reading_dates
 
     user_text = "Confronta il Vangelo e le letture del 2026-12-06"
     tool_calls = [{"name": "get_liturgical_readings", "args": {"date": "2026-12-03"}}]
@@ -1817,7 +1817,7 @@ def test_comparing_reading_texts_for_one_celebration_keeps_one_explicit_date():
 async def test_anaphoric_readings_do_not_authorize_an_unmentioned_date(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     observed = []
@@ -1853,7 +1853,7 @@ async def test_anaphoric_readings_do_not_authorize_an_unmentioned_date(monkeypat
     ],
 )
 def test_cited_source_date_does_not_hide_requested_homily_date(user_text):
-    from chat_orchestrator.context import requested_reading_dates
+    from chat_core.context import requested_reading_dates
 
     result = requested_reading_dates(
         user_text,
@@ -1886,7 +1886,7 @@ def test_cited_source_date_does_not_hide_requested_homily_date(user_text):
     ],
 )
 def test_citation_dates_do_not_override_the_selected_or_requested_readings(user_text, expected):
-    from chat_orchestrator.context import pinned_reading_date, requested_reading_dates
+    from chat_core.context import pinned_reading_date, requested_reading_dates
 
     prior_dates = {"2026-12-06"}
     today = "2026-12-03"
@@ -1916,7 +1916,7 @@ def test_citation_dates_do_not_override_the_selected_or_requested_readings(user_
     ],
 )
 def test_date_for_requested_gospel_overrides_an_earlier_selection(user_text, expected):
-    from chat_orchestrator.context import requested_reading_dates
+    from chat_core.context import requested_reading_dates
 
     result = requested_reading_dates(
         user_text,
@@ -1932,7 +1932,7 @@ def test_date_for_requested_gospel_overrides_an_earlier_selection(user_text, exp
 async def test_implicit_today_after_a_cached_reading_keeps_the_selected_date(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -1971,7 +1971,7 @@ async def test_implicit_today_after_a_cached_reading_keeps_the_selected_date(mon
 async def test_natural_date_correction_can_replace_an_earlier_wrong_lookup(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo del primo tentativo")
@@ -2018,7 +2018,7 @@ async def test_natural_date_correction_can_replace_an_earlier_wrong_lookup(monke
 async def test_thematic_comparison_does_not_unpin_an_explicit_reading_date(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     calls = []
@@ -2059,7 +2059,7 @@ async def test_thematic_comparison_does_not_unpin_an_explicit_reading_date(monke
 async def test_single_explicit_date_stays_pinned_across_batched_reading_calls(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     calls = []
@@ -2109,7 +2109,7 @@ async def test_date_citation_does_not_block_selected_readings(monkeypatch, user_
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -2151,7 +2151,7 @@ async def test_date_citation_does_not_block_selected_readings(monkeypatch, user_
 async def test_explicit_and_relative_reading_dates_form_a_comparison_without_a_compare_verb(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     calls = []
@@ -2186,7 +2186,7 @@ async def test_explicit_and_relative_reading_dates_form_a_comparison_without_a_c
 async def test_tomorrow_request_can_correct_a_date_inferred_from_an_earlier_lookup(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     calls = []
@@ -2222,7 +2222,7 @@ async def test_tomorrow_request_can_correct_a_date_inferred_from_an_earlier_look
 async def test_first_comparison_lookup_keeps_the_second_requested_date(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -2263,7 +2263,7 @@ async def test_natural_date_does_not_trust_unverified_homily_readings(monkeypatc
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -2309,7 +2309,7 @@ async def test_ritual_homily_does_not_require_mass_date_context(monkeypatch, has
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     calls = []
@@ -2352,7 +2352,7 @@ async def test_ritual_homily_does_not_require_mass_date_context(monkeypatch, has
 async def test_later_relative_reading_date_is_preserved_in_a_comparison(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -2393,7 +2393,7 @@ async def test_date_mentioned_as_a_citation_does_not_change_selected_readings(mo
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
     calls = []
@@ -2434,7 +2434,7 @@ async def test_date_mentioned_as_a_citation_does_not_change_selected_readings(mo
 async def test_explicit_celebration_today_updates_selected_readings(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     today = tools._today_iso()
@@ -2479,7 +2479,7 @@ async def test_successful_ritual_reading_collection_does_not_block_homily(monkey
 
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     result = {
         "output": {
@@ -2537,7 +2537,7 @@ async def test_successful_ritual_reading_collection_does_not_block_homily(monkey
 async def test_relative_and_explicit_reading_dates_reach_liturgy_unchanged(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch)
     selected = _full_reading_context("2026-12-06", "Vangelo selezionato")
@@ -2581,7 +2581,7 @@ async def test_new_reading_selection_does_not_change_context_for_refining_existi
 
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     selected = _full_reading_context("2026-12-13", "Vangelo selezionato")
     draft = _full_reading_context("2026-12-06", "Vangelo della bozza")
@@ -2648,7 +2648,7 @@ async def test_new_reading_selection_does_not_change_context_for_refining_existi
 async def test_mass_generation_recovers_real_readings_instead_of_model_text(monkeypatch):
     import json
     from langchain_core.messages import AIMessage, HumanMessage
-    from chat_orchestrator import graph, remote_agents
+    from chat_core import graph, remote_agents
 
     day = "2026-12-06"
     fabricated = _full_reading_context(day, "MODEL INVENTED TEXT")["liturgical_data"]
@@ -2690,7 +2690,7 @@ async def test_mass_generation_recovers_real_readings_instead_of_model_text(monk
 async def test_mass_generation_without_verified_context_fails_if_recovery_fails(monkeypatch):
     import json
     from langchain_core.messages import AIMessage, HumanMessage
-    from chat_orchestrator import graph, remote_agents
+    from chat_core import graph, remote_agents
 
     fabricated = _full_reading_context("2026-12-06", "MODEL INVENTED TEXT")["liturgical_data"]
 
@@ -2730,7 +2730,7 @@ async def test_mass_generation_without_verified_context_fails_if_recovery_fails(
 async def test_refinement_preserves_length_until_explicit_change(monkeypatch, user_text, changes, expected):
     import json
     from langchain_core.messages import AIMessage, HumanMessage
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     day = "2026-12-06"
     draft = _full_reading_context(day, "RETRIEVED TEXT")
@@ -2760,7 +2760,7 @@ async def test_refinement_preserves_length_until_explicit_change(monkeypatch, us
 async def test_second_same_turn_reading_date_is_selected_from_cumulative_tool_history(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-06")
     first = _full_reading_context("2026-11-29", "FIRST CELEBRATION")
@@ -2819,7 +2819,7 @@ async def test_multi_round_comparison_uses_the_second_readings_for_generation(mo
     import json
 
     from langchain_core.messages import AIMessage, HumanMessage
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-06")
     first = _full_reading_context("2026-11-29", "FIRST SUNDAY")
@@ -2900,7 +2900,7 @@ async def test_ambiguous_reading_retry_prefers_the_unique_failed_date_after_anot
 ):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-03")
     first = _full_reading_context("2026-11-29", "FIRST CELEBRATION")
@@ -2960,7 +2960,7 @@ async def test_ambiguous_reading_retry_prefers_the_unique_failed_date_after_anot
 async def test_explicit_today_pins_all_batched_reading_calls(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-03")
     calls = []
@@ -2989,7 +2989,7 @@ async def test_explicit_today_pins_all_batched_reading_calls(monkeypatch):
 async def test_matching_unambiguous_calendar_date_reaches_liturgy(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-03")
     calls = []
@@ -3017,7 +3017,7 @@ async def test_matching_unambiguous_calendar_date_reaches_liturgy(monkeypatch):
 async def test_today_and_tomorrow_reading_targets_remain_distinct_across_rounds(monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-03")
     calls = []
@@ -3051,7 +3051,7 @@ async def test_today_and_tomorrow_reading_targets_remain_distinct_across_rounds(
 async def test_two_explicit_dates_reject_a_third_model_default_after_first_success(monkeypatch, third_date):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from chat_orchestrator import graph
+    from chat_core import graph
 
     _freeze_today(monkeypatch, "2026-12-03")
     first = _full_reading_context("2026-12-06", "REQUESTED FIRST")

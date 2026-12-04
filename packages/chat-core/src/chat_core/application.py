@@ -12,31 +12,17 @@ because that is what every adapter already builds.
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Mapping
-from typing import Any, Literal
+from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage
-from pydantic import BaseModel
 
-from .api.schemas import ChatMessage
+from .models import ChatMessage, ChatPreferences
 from .config import get_chat_timeout_seconds
 from .graph import get_graph
 
 NO_RESPONSE: str = "No response"
 RECURSION_LIMIT: int = 15
 AGENT_NODE: str = "agent"
-
-
-class ChatPreferences(BaseModel):
-    """Conversation-level preferences an adapter can pin for its shell.
-
-    Typed on purpose, and deliberately narrow: the values mirror the homily
-    agent's ``UserPreferences`` literals, and the core never parses UI strings
-    or button labels. An adapter that has no controls simply passes ``None``.
-    """
-
-    target_audience: Literal["adults", "youth", "children", "mixed"] | None = None
-    tone: Literal["formal", "conversational", "poetic", "consolatory", "celebratory"] | None = None
-    length: Literal["short", "medium", "long"] | None = None
 
 
 PREFERENCE_BLOCK_TEMPLATE = (
@@ -96,29 +82,6 @@ def to_langchain_messages(
         if block is not None:
             converted.insert(0, SystemMessage(content=block))
     return converted
-
-
-def websocket_history_to_messages(
-    history: list[dict[str, Any]] | None,
-    text: str,
-) -> list[ChatMessage]:
-    """Build ChatMessages for the legacy WebSocket loop.
-
-    Only ``user`` and ``assistant`` roles are accepted. Missing role defaults
-    to ``user``. Client-supplied ``system`` (or any other) role is coerced to
-    ``user`` so history cannot inject system authority.
-    """
-    messages: list[ChatMessage] = []
-    for entry in history or []:
-        content = entry.get("content")
-        if not content:
-            continue
-        role = entry.get("role") or "user"
-        if role not in ("user", "assistant"):
-            role = "user"
-        messages.append(ChatMessage(role=role, content=content))
-    messages.append(ChatMessage(role="user", content=text))
-    return messages
 
 
 def extract_reply_text(result: dict[str, Any]) -> str:

@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from chat_orchestrator.rate_limiter import RateLimitResult
+from chat_core.rate_limiter import RateLimitResult
 
 from prete_chat import config, runner
 

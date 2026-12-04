@@ -11,8 +11,8 @@ from fastapi import Request, WebSocket
 from fastapi.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from .exceptions import PreteAPorterException
-from .utils.logging import get_logger, get_correlation_id
+from chat_core.exceptions import PreteAPorterException
+from chat_core.utils.logging import get_logger, get_correlation_id
 
 logger = get_logger(__name__)
 
@@ -60,7 +60,7 @@ async def validation_exception_handler(request: Request, exc: PreteAPorterExcept
     """
     Handle validation exceptions with 400 status code.
     """
-    from .exceptions import ValidationException
+    from chat_core.exceptions import ValidationException
     
     if isinstance(exc, ValidationException):
         logger.warning(
@@ -84,7 +84,7 @@ async def llm_exception_handler(request: Request, exc: PreteAPorterException):
     """
     Handle LLM exceptions with 503 status code (service unavailable).
     """
-    from .exceptions import LLMException, LLMRateLimitException
+    from chat_core.exceptions import LLMException, LLMRateLimitException
     
     if isinstance(exc, LLMRateLimitException):
         logger.warning(
@@ -199,17 +199,7 @@ def register_exception_handlers(app):
     Args:
         app: FastAPI application instance
     """
-    from .exceptions import (
-        PreteAPorterException,
-        ValidationException,
-        LLMException,
-        DatabaseException,
-        WebSocketException,
-        ToolException,
-        AgentException,
-        A2AException,
-        ExternalServiceException,
-    )
+    from chat_core.exceptions import PreteAPorterException, ValidationException, LLMException
     
     # Register custom exception handlers
     app.add_exception_handler(ValidationException, validation_exception_handler)

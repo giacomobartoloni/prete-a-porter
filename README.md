@@ -28,7 +28,7 @@ Production (default Compose stack)
              │ Caddy → prete-chat (host 3000, container 8000)
              │ in-process application seam
              ▼
-  chat_orchestrator.application
+  chat_core.application
              │ A2A JSON-RPC / Basic Auth
              ▼
        Liturgy / Homily agents
@@ -194,7 +194,7 @@ or rollback options and do not share or migrate account/history data.
 
 | Interface | Local URL | Runtime path | Persistence / Auth | Deployment |
 |---|---|---|---|---|
-| Chainlit / prete-chat | **https://chat.prete-a-porter.dev** (local: **http://localhost:3000**) | in-process `chat_orchestrator.application` | Chainlit password auth or invited Google login + PostgreSQL | default production stack |
+| Chainlit / prete-chat | **https://chat.prete-a-porter.dev** (local: **http://localhost:3000**) | in-process `chat_core.application` | Chainlit password auth or invited Google login + PostgreSQL | default production stack |
 | OpenWebUI | **http://localhost:3001** | `POST /v1/chat/completions` (SSE) | OpenWebUI-owned; runtime bearer key | `--profile dev` |
 | LibreChat | **http://localhost:3002** | `POST /v1/chat/completions` (SSE) | LibreChat + MongoDB; runtime bearer key | `--profile dev` overlay |
 | Next.js chat | **http://localhost:3003** | `WS /ws/chat/{session_id}` | NextAuth + SQLite; 30 s `ws_ticket` JWT | `--profile dev`, legacy |
@@ -332,6 +332,7 @@ complete credential pair:
 ```bash
 export A2A_BASIC_AUTH_USERNAME=a2a-dev
 export A2A_BASIC_AUTH_PASSWORD='replace-with-local-secret'
+(cd packages/chat-core && uv sync --extra dev)
 (cd packages/chat-orchestrator && uv sync --extra dev)
 
 # Run tests

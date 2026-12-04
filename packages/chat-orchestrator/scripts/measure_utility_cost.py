@@ -22,8 +22,8 @@ import sys
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from chat_orchestrator.config import SYSTEM_PROMPT, get_llm
-from chat_orchestrator.graph import TOOLS_REGISTRY
+from chat_core.config import SYSTEM_PROMPT, get_llm
+from chat_core.graph import TOOLS_REGISTRY
 
 # OpenWebUI's default TITLE_GENERATION_PROMPT_TEMPLATE, with the chat history
 # placeholder filled with a realistic first user message from this app.

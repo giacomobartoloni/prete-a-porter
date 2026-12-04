@@ -1,7 +1,7 @@
 """Step labels: Italian titles for every tool the core can call."""
 
 from chainlit.langchain.callbacks import LangchainCallbackHandler
-from chat_orchestrator.graph import TOOLS_REGISTRY
+from chat_core.graph import TOOLS_REGISTRY
 
 from prete_chat import labels
 

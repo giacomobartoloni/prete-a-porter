@@ -1,6 +1,6 @@
 """Italian controls mapped to the core's typed preferences (plan §18)."""
 
-from chat_orchestrator.application import ChatPreferences
+from chat_core.models import ChatPreferences
 
 from prete_chat import preferences
 

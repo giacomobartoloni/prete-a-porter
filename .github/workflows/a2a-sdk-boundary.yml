@@ -6,6 +6,7 @@ on:
     paths:
       - "packages/prete-agent-support/**"
       - "packages/chat-orchestrator/**"
+      - "packages/chat-core/**"
       - "packages/homily-agent/**"
       - "packages/liturgy-agent/**"
       - "packages/prete-chat/**"
@@ -41,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        directory: [packages/prete-agent-support, packages/chat-orchestrator, packages/liturgy-agent, packages/homily-agent, packages/prete-chat, contracts]
+        directory: [packages/prete-agent-support, packages/chat-core, packages/chat-orchestrator, packages/liturgy-agent, packages/homily-agent, packages/prete-chat, contracts]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

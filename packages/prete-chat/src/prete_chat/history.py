@@ -7,8 +7,8 @@ In-session accumulation and resume reconstruction share these helpers.
 
 import json
 
-from chat_orchestrator.application import ChatMessage
-from chat_orchestrator.context import (
+from chat_core.models import ChatMessage
+from chat_core.context import (
     context_from_homily_result,
     context_from_readings_result,
     json_object,

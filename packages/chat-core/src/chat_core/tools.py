@@ -706,7 +706,7 @@ async def request_liturgical_data(
         ... )
         >>> print(data["readings"]["gospel"]["reference"])
     """
-    from chat_orchestrator.remote_agents import request_agent
+    from chat_core.remote_agents import request_agent
 
     requested_date = _normalize_date(date) or _today_iso()
     logger.info(f"Requesting liturgical data: occasion={occasion}, date={requested_date}")
@@ -752,7 +752,7 @@ async def get_lectionary_options(occasion: str) -> Dict[str, Any]:
     Raises:
         RuntimeError: If A2A communication fails
     """
-    from chat_orchestrator.remote_agents import request_agent
+    from chat_core.remote_agents import request_agent
 
     logger.info(f"Requesting lectionary options: occasion={occasion}")
     result = await request_agent(
@@ -854,7 +854,7 @@ async def request_homily_generation(
     Raises:
         RuntimeError: If A2A communication fails
     """
-    from chat_orchestrator.remote_agents import request_homily
+    from chat_core.remote_agents import request_homily
     raw_occasions = _explicit_occasions_from_payload(liturgical_data or {})
     try:
         occasion = resolve_request_occasion(occasion, *raw_occasions)
@@ -919,7 +919,7 @@ async def request_homily_refinement(
     Returns:
         Dictionary with refined homily
     """
-    from chat_orchestrator.remote_agents import request_homily
+    from chat_core.remote_agents import request_homily
     if not liturgical_data:
         logger.error("Missing liturgical data for homily refinement")
         return {"error": "Dati liturgici incompleti. Richiedi prima le letture del giorno.", "occasion": occasion}

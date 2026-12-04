@@ -1,7 +1,7 @@
 """Conversion helpers and the transport-independent chat seam.
 
 These helpers moved here from ``api.messages`` when chat execution moved into
-``chat_orchestrator.application``; the tests moved with them, and the seam
+``chat_core.application``; the tests moved with them, and the seam
 itself (``run_chat``/``stream_chat``) gained coverage for messages/session state,
 config passthrough, the timeout bound and cancellation propagation.
 """
@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
 
-from chat_orchestrator import application
-from chat_orchestrator.api.schemas import ChatMessage
-from chat_orchestrator.application import (
+from chat_core import application
+from chat_core.models import ChatMessage
+from chat_core.application import (
     RECURSION_LIMIT,
     ChatPreferences,
     extract_reply_text,

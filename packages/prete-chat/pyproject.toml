@@ -12,12 +12,12 @@ dependencies = [
     "greenlet>=3.0",
     "asyncpg>=0.30",
     "bcrypt>=4.1",
-    "chat-orchestrator",
+    "chat-core",
     "prete-agent-support",
 ]
 
 [tool.uv.sources]
-chat-orchestrator = { path = "../chat-orchestrator", editable = true }
+chat-core = { path = "../chat-core", editable = true }
 prete-agent-support = { path = "../prete-agent-support", editable = true }
 
 [project.optional-dependencies]

@@ -8,7 +8,7 @@ tool JSON reaches the user.
 
 import asyncio
 
-from chat_orchestrator.rate_limiter import RateLimitResult
+from chat_core.rate_limiter import RateLimitResult
 
 RATE_LIMIT_MESSAGE_IT = "Hai raggiunto il limite di messaggi. Riprova più tardi."
 TIMEOUT_MESSAGE_IT = "La richiesta ha superato il tempo massimo di elaborazione. Riprova tra qualche istante."

@@ -19,7 +19,7 @@ from slowapi.util import get_remote_address
 
 from .api.v1 import router as openai_router
 from .error_handlers import register_exception_handlers
-from .graph import get_graph
+from chat_core.graph import get_graph
 from .routes import chat_websocket, correlation_id_middleware, health
 
 logger = logging.getLogger(__name__)

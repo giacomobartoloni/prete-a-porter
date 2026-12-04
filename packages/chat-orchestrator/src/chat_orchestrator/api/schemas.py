@@ -11,20 +11,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from chat_core.models import ChatMessage
+
 MODEL_ID: str = "prete-a-porter"
-
-
-class ChatMessage(BaseModel):
-    """A single conversation message.
-
-    ``content`` accepts either a plain string or a list of content blocks,
-    because OpenWebUI may send multimodal payloads.
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-    role: str
-    content: str | list[dict[str, Any]]
 
 
 class ChatCompletionRequest(BaseModel):

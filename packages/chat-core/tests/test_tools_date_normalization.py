@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from chat_orchestrator.tools import _normalize_date
+from chat_core.tools import _normalize_date
 
 ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
