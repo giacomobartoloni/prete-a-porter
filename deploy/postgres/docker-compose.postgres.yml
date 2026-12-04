@@ -1,0 +1,23 @@
+# Experimental foundation only; existing application databases are untouched.
+services:
+  shared-postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    profiles: ["shared-postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: preteaporter
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SHARED_POSTGRES_ADMIN_PASSWORD:-}
+    volumes:
+      - shared-postgres-data:/var/lib/postgresql/data
+      - ./deploy/postgres/bootstrap.sql:/bootstrap/postgres/bootstrap.sql:ro
+      - ./deploy/chainlit/init.sql:/bootstrap/chainlit/init.sql:ro
+    networks:
+      - preteaporter-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d preteaporter"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+volumes:
+  shared-postgres-data:
