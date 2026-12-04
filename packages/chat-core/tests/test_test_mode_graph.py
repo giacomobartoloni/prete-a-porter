@@ -2,7 +2,7 @@
 
 import pytest
 
-from chat_core.api.schemas import ChatMessage
+from chat_core.models import ChatMessage
 from chat_core.application import is_visible_token, run_chat, stream_chat
 from chat_core.graph import reset_graph
 
