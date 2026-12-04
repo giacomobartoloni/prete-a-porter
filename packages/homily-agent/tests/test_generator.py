@@ -532,3 +532,59 @@ async def test_lookup_failure_does_not_remove_semantic_fallback():
         readings(), "mass", UserPreferences(target_word_count=200, themes=["CCC 263"])
     )
     assert sources == ["CCC §2447"]
+
+
+@pytest.mark.asyncio
+async def test_length_correction_receives_actual_sources_and_does_not_copy_unknown_ids(caplog):
+    import logging
+
+    caplog.set_level(logging.INFO)
+    model = Model(response(280, ["S1", "PRIVATE_FAKE_ID"]), response(200, ["S1", "S1", "PRIVATE_FAKE_ID"]))
+    _, sources = await HomilyGenerator(Corpus(), llm=model).generate(
+        readings(), "mass", UserPreferences(target_word_count=200, themes=["PRIVATE_THEME"])
+    )
+    payload = json.loads(model.requests[1][1].content)
+    assert payload["operation"] == "correct_length"
+    assert payload["sources"] == json.loads(model.requests[0][-1].content)["sources"]
+    assert "used_source_ids" not in payload["draft"]
+    assert sources == ["CCC §2447"]
+    assert "rag_attribution supplied=1 declared=3 valid_unique=1 invalid=1 duplicates=1 returned_labels=1" in caplog.text
+    assert "PRIVATE_THEME" not in caplog.text
+    assert "PRIVATE_FAKE_ID" not in caplog.text
+    assert "MISERICORDIA NELLA COMUNITA" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_context_log_distinguishes_lookup_from_supplied_coverage(caplog):
+    import logging
+
+    from homily_agent.rag.retrieval import ReferenceLookupResult
+
+    caplog.set_level(logging.INFO)
+    metadata = {"source": "Bible", "abbreviation": "Lc", "chapter": 15, "verse_start": 11, "verse_end": 32}
+
+    class OversizedCorpus:
+        def lookup_reference(self, reference):
+            return ReferenceLookupResult((RetrievedDocument("x" * 2501, "Bible", None, metadata, "a"),), "complete")
+
+        def retrieve(self, query):
+            return []
+
+    model = Model(response())
+    _, sources = await HomilyGenerator(OversizedCorpus(), llm=model).generate(
+        readings(), "mass", UserPreferences(target_word_count=200, parables=["Lc 15,11-32"])
+    )
+    assert sources == []
+    assert "lookup_complete=1" in caplog.text
+    assert "supplied_complete=0" in caplog.text
+    assert "supplied_not_found=1" in caplog.text
+    assert "budget_skipped=1" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_disabled_retrieval_is_distinct_from_empty(caplog):
+    import logging
+
+    caplog.set_level(logging.INFO)
+    await HomilyGenerator(llm=Model(response())).generate(readings(), "mass", UserPreferences(target_word_count=200))
+    assert "rag_context status=disabled" in caplog.text

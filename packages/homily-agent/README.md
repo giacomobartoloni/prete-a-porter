@@ -224,3 +224,15 @@ truncation. Existing generic text retains bounded excerpts. A lookup or
 semantic failure does not invalidate evidence obtained by the other path.
 The public sources list remains model-declared attribution to supplied
 evidence, not a guarantee of theological correctness.
+
+
+### Grounding diagnostics
+
+The structured `rag_retrieval`, `rag_context`, and `rag_attribution`
+messages distinguish raw/accepted vector candidates, exact lookup outcomes,
+nominal coverage actually supplied after packing, budget skips, and the final
+model-declared IDs. No query preview, source body, draft, or arbitrary model ID
+is emitted. A length correction receives the same bounded evidence as the
+original attempt; unknown IDs are not copied from the old draft. Returned
+labels remain structurally validated against the supplied sources, not a
+claim that a theological assertion is entailed or pastorally correct.

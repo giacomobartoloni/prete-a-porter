@@ -5,11 +5,12 @@ Retrieval service for querying the theological knowledge base.
 import logging
 import math
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from homily_agent.rag.references import BibleReference, CatechismReference, Reference, metadata_reference
+from homily_agent.rag.references import BibleReference, CatechismReference, Reference, metadata_reference, nominal_coverage
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,7 @@ class RetrievalService:
         Returns:
             List of RetrievedDocument objects, sorted by similarity score
         """
+        started = time.perf_counter()
         self._ensure_initialized()
 
         results = self.collection.query(
@@ -159,14 +161,18 @@ class RetrievalService:
         )
 
         documents = []
+        invalid_distances = 0
+        raw_count = len((results.get("documents") or [[]])[0])
         ids = (results.get("ids") or [[]])[0]
         if results["documents"] and results["documents"][0]:
             for i, doc in enumerate(results["documents"][0]):
                 distances = results.get("distances")
                 if not distances or not distances[0] or i >= len(distances[0]):
+                    invalid_distances += 1
                     continue
                 distance = distances[0][i]
                 if distance is None or not math.isfinite(distance):
+                    invalid_distances += 1
                     continue
                 score = 1.0 - distance
 
@@ -180,7 +186,10 @@ class RetrievalService:
                         chunk_id=ids[i] if i < len(ids) else None,
                     ))
 
-        logger.debug(f"Retrieved {len(documents)} documents for query: {query[:50]}...")
+        logger.info(
+            "rag_retrieval raw=%d accepted=%d invalid_distances=%d duration_ms=%.1f",
+            raw_count, len(documents), invalid_distances, (time.perf_counter() - started) * 1000,
+        )
         return documents
 
     def lookup_reference(self, reference: Reference) -> ReferenceLookupResult:
@@ -203,7 +212,7 @@ class RetrievalService:
             raise TypeError("Unsupported reference type")
         rows = collection.get(where={"$and": clauses}, include=["documents", "metadatas"])
         documents: list[RetrievedDocument] = []
-        covered: set[int] = set()
+        locators: list[Reference] = []
         seen: set[str] = set()
         for identifier, body, metadata in zip(rows["ids"], rows["documents"], rows["metadatas"], strict=True):
             actual = metadata_reference(metadata or {})
@@ -214,19 +223,15 @@ class RetrievalService:
                 last = min(reference.verse_end, actual.verse_end)
                 if actual.abbreviation != reference.abbreviation or actual.chapter != reference.chapter or first > last:
                     raise ValueError("Canonical source outside requested range")
-                covered.update(range(first, last + 1))
             elif not isinstance(reference, CatechismReference) or actual != reference:
                 raise ValueError("Canonical source metadata mismatch")
+            if actual is None:
+                raise ValueError("Missing canonical source locator")
+            locators.append(actual)
             seen.add(identifier)
             documents.append(RetrievedDocument(body, metadata["source"], None, metadata, identifier))
         documents.sort(key=lambda doc: (doc.metadata.get("verse_start", 0), doc.metadata.get("verse_end", 0), doc.chunk_id or ""))
-        missing = (
-            tuple(sorted(set(range(reference.verse_start, reference.verse_end + 1)) - covered))
-            if isinstance(reference, BibleReference) else ()
-        )
-        status: Literal["complete", "partial", "not_found"] = (
-            "not_found" if not documents else "partial" if missing else "complete"
-        )
+        status, missing = nominal_coverage(reference, locators)
         return ReferenceLookupResult(tuple(documents), status, missing)
 
     def get_document_count(self) -> int:

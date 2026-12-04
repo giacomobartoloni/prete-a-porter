@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import islice
+from typing import Literal
 
 from homily_agent.rag.bible_parser import BOOK_METADATA
 
@@ -117,3 +118,24 @@ def source_label(reference: Reference) -> str:
     if reference.verse_end != reference.verse_start:
         span += f"-{reference.verse_end}"
     return f"Bible {reference.abbreviation} {reference.chapter},{span}"
+
+
+def nominal_coverage(
+    requested: Reference, actual: Iterable[Reference],
+) -> tuple[Literal["complete", "partial", "not_found"], tuple[int, ...]]:
+    """Compare actual whole-source locators; metadata cannot prove verse text."""
+    if isinstance(requested, CatechismReference):
+        return ("complete" if requested in actual else "not_found"), ()
+    expected = set(range(requested.verse_start, requested.verse_end + 1))
+    covered: set[int] = set()
+    for locator in actual:
+        if (
+            isinstance(locator, BibleReference)
+            and locator.abbreviation == requested.abbreviation
+            and locator.chapter == requested.chapter
+        ):
+            covered.update(
+                range(max(requested.verse_start, locator.verse_start), min(requested.verse_end, locator.verse_end) + 1)
+            )
+    missing = tuple(sorted(expected - covered))
+    return ("not_found" if not covered else "partial" if missing else "complete"), missing
