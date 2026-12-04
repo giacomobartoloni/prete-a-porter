@@ -52,7 +52,8 @@ def read_corpus(collection):
             vectors.append(vector)
     if len(chunks) != count or len({chunk.chunk_id for chunk in chunks}) != count:
         raise ValueError("Incomplete or duplicate corpus")
-    return chunks, normalized(vectors, count)
+    order = sorted(range(count), key=lambda index: chunks[index].chunk_id)
+    return [chunks[index] for index in order], normalized([vectors[index] for index in order], count)
 
 
 def verify_legacy_bible(verses, stored):
@@ -133,7 +134,10 @@ def main():
         parser.error("Require a fresh output, existing corpus and batch size 1..64")
     cases = load_cases(args.dataset, args.capture_only)
     profile = json.loads(args.profile.read_text(encoding="utf-8"))
+    pinned_profile = json.loads(Path(__file__).with_name("granite_fp32_profile.json").read_text(encoding="utf-8"))
     if (
+        profile != pinned_profile
+        or
         profile.get("model") != GRANITE
         or profile.get("revision") != "c61e626a6255c490879d0af885078b61929d51f6"
         or profile.get("artifacts", {}).get(profile.get("onnx_file")) != "68e592b160673d30250824c1116bc6ab33f70efb22b97c9e1d7ce1e69c1c9d70"
@@ -144,9 +148,7 @@ def main():
     collection = client.get_collection("corpus", embedding_function=None)
     if (collection.metadata or {}).get("hnsw:space") != "cosine":
         raise ValueError("Expected a cosine collection")
-    corpus, units = inventory(collection)
-    if not args.capture_only and any(not targets_for(case) <= units for case in cases):
-        raise ValueError("A reviewed target is missing from the corpus")
+    corpus, legacy_units = inventory(collection)
     stored, legacy_vectors = read_corpus(collection)
     if len(stored) < 10:
         raise ValueError("Corpus too small for top-10 comparison")
@@ -176,13 +178,27 @@ def main():
     sizes = [lengths(child.chunk) for child in children]
     if any(m > 256 or g > granite.max_length for m, g in sizes):
         raise ValueError("An intact child exceeds an encoder limit; inspect source before changing policy")
-    actual_units = set().union(*(evidence_units(parent.metadata) for parent in parents.values()))
-    if actual_units != units:
-        raise ValueError("Parent canonical coverage differs from legacy metadata")
+    actual_units = {("Bible", verse.abbreviation, verse.chapter, verse.verse) for verse in verses}
+    for chunk in stored:
+        if chunk.metadata["source"] == "CCC":
+            actual_units.update(evidence_units(chunk.metadata))
+    parent_units = set().union(*(evidence_units(parent.metadata) for parent in parents.values()))
+    if actual_units != parent_units:
+        raise ValueError("Parent coverage differs from actual parsed source identities")
+    if not args.capture_only and any(not targets_for(case) <= actual_units for case in cases):
+        raise ValueError("A reviewed target is missing from the actual source")
     legacy = [Child(chunk, (chunk.chunk_id,)) for chunk in stored]
     legacy_parents = {chunk.chunk_id: chunk for chunk in stored}
     mini(["warmup"])
     granite.encode_query("warmup")
+    probe_indices = sorted({0, len(stored) // 2, len(stored) - 1})
+    parity_probes = []
+    for index in probe_indices:
+        fresh = normalized(mini([stored[index].content]), 1)[0]
+        cosine = float(legacy_vectors[index] @ fresh)
+        if cosine < 0.9999:
+            raise ValueError("Stored MiniLM vector parity probe failed")
+        parity_probes.append({"id": stored[index].chunk_id, "cosine": cosine})
     profiles = {
         "A_legacy_exact": run_profile(legacy, legacy_parents, legacy_vectors, lambda query: mini([query])[0], cases, args.capture_only)
     }
@@ -195,11 +211,19 @@ def main():
         profiles[name] = run_profile(children, parents, matrix, encode_query, cases, args.capture_only)
         profiles[name]["passage_encoding_seconds"] = seconds
         del matrix
-    if inventory(collection)[0] != corpus or prepared_model() != minilm_artifacts:
-        raise RuntimeError("Legacy corpus or artifacts changed during evaluation")
+    _, final_vectors = read_corpus(collection)
+    if (
+        inventory(collection)[0] != corpus or prepared_model() != minilm_artifacts
+        or not np.array_equal(final_vectors, legacy_vectors)
+    ):
+        raise RuntimeError("Legacy corpus, vectors or artifacts changed during evaluation")
     report = {
         "schema": 1, "kind": "uniform_exact_cosine", "capture_only": args.capture_only,
-        "corpus": corpus, "dataset_sha256": hashlib.sha256(args.dataset.read_bytes()).hexdigest(),
+        "corpus": corpus,
+        "legacy_vector_sha256": hashlib.sha256(legacy_vectors.tobytes()).hexdigest(),
+        "legacy_parity_probes": parity_probes,
+        "legacy_nominal_units_without_actual_source": len(legacy_units - actual_units),
+        "dataset_sha256": hashlib.sha256(args.dataset.read_bytes()).hexdigest(),
         "child_layout_sha256": digest([(child.chunk.chunk_id, child.parent_ids, digest(child.chunk.content)) for child in children]),
         "child_tokens": args.child_tokens, "parent_verses": 8, "overlap_verses": 2,
         "oversized_children": sum(max(size) > args.child_tokens for size in sizes),
@@ -215,7 +239,8 @@ def main():
         "notes": [
             "Unthresholded exact cosine, not runtime ANN or a serving-model decision.",
             "All B/C/D use identical child boundaries, sized conservatively with both enriched tokenizers.",
-            "Complete parents packed under existing limits; canonical metadata coverage is nominal.",
+            "Complete parents packed under existing limits; legacy range metadata can include absent verses.",
+            "Three stored-vector parity probes are sampled checks, not exhaustive encoder parity.",
             "One warm query per case; source review, official encoder parity and target Linux qualification still required.",
         ],
     }

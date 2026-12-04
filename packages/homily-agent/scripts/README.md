@@ -69,3 +69,10 @@ exact matrices are held in memory. Scores are not thresholded and are not
 comparable as confidence across models. A graded held-out dataset and the
 owner's actual full run remain required. Do not activate a serving profile
 or change database storage from this experiment.
+
+The full comparison records three sampled stored MiniLM parity probes and a
+fingerprint of the normalized stored matrix. For the new layout, actual parsed
+verse identities (not legacy nominal ranges) define coverage; legitimate gaps
+must not be filled by metadata inference. The exact pinned Granite profile is
+required, including tokenizer artifact hashes. These preflights are not a
+substitute for independent model parity or the full owner run.
