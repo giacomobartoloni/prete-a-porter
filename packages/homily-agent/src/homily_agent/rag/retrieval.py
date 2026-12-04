@@ -8,6 +8,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .embeddings import Encoder, LegacyMiniLMEncoder
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -28,13 +30,14 @@ class RetrievedDocument:
     Attributes:
         content: The text content of the document
         source: Source of the document (file name or source name)
-        score: Similarity score (0-1, higher is better)
+        score: Cosine similarity (-1 to 1, higher is better)
         metadata: Additional metadata about the document
     """
     content: str
     source: str
     score: float
     metadata: dict
+    chunk_id: str | None = None
 
 
 class RetrievalService:
@@ -54,7 +57,8 @@ class RetrievalService:
         persist_directory: str = "data/chroma_db",
         collection_name: str = "corpus",
         top_k: int | None = None,
-        min_similarity: float | None = None
+        min_similarity: float | None = None,
+        encoder: Encoder | None = None,
     ):
         """
         Initialize the retrieval service.
@@ -70,6 +74,12 @@ class RetrievalService:
         self.top_k = top_k if top_k is not None else int(os.getenv("RAG_TOP_K", "5"))
         self.min_similarity = min_similarity if min_similarity is not None else float(os.getenv("RAG_MIN_SIMILARITY", "0.7"))
 
+        if not 1 <= self.top_k <= 100:
+            raise ValueError("RAG_TOP_K must be between 1 and 100")
+        if not math.isfinite(self.min_similarity) or not -1 <= self.min_similarity <= 1:
+            raise ValueError("RAG_MIN_SIMILARITY must be between -1 and 1")
+
+        self.encoder = encoder
         self.client = None
         self.collection = None
 
@@ -89,11 +99,16 @@ class RetrievalService:
             )
 
         if self.collection is None:
-            ef = ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"]) if ONNXMiniLM_L6_V2 is not None else None
+            if self.encoder is None:
+                if ONNXMiniLM_L6_V2 is None:
+                    raise ImportError("Chroma ONNX MiniLM is required")
+                self.encoder = LegacyMiniLMEncoder(
+                    ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"])
+                )
             self.collection = self.client.get_or_create_collection(
                 self.collection_name,
                 metadata={"hnsw:space": "cosine"},
-                embedding_function=ef,
+                embedding_function=None,
             )
 
     def add_documents(
@@ -119,6 +134,7 @@ class RetrievalService:
             return
         self.collection.upsert(
             documents=documents,
+            embeddings=self.encoder.encode_passages(documents),
             ids=ids,
             metadatas=metadatas
         )
@@ -137,7 +153,7 @@ class RetrievalService:
         self._ensure_initialized()
 
         results = self.collection.query(
-            query_texts=[query],
+            query_embeddings=[self.encoder.encode_query(query)],
             n_results=self.top_k
         )
 
@@ -153,15 +169,18 @@ class RetrievalService:
                 score = 1.0 - distance
 
                 if score >= self.min_similarity:
-                    metadata = results["metadatas"][0][i] if results["metadatas"] else {}
+                    metadata = (results["metadatas"][0][i] or {}) if results.get("metadatas") else {}
+                    ids = results.get("ids")
+                    chunk_id = ids[0][i] if ids and ids[0] and i < len(ids[0]) else None
                     documents.append(RetrievedDocument(
                         content=doc,
                         source=metadata.get("source", "unknown"),
                         score=score,
-                        metadata=metadata
+                        metadata=metadata,
+                        chunk_id=chunk_id,
                     ))
 
-        logger.debug(f"Retrieved {len(documents)} documents for query: {query[:50]}...")
+        logger.debug("Retrieved %d documents", len(documents))
         return documents
 
     def get_document_count(self) -> int:

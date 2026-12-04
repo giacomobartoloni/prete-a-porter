@@ -15,6 +15,8 @@ class LocalEmbedding:
 @pytest.fixture
 def service(tmp_path, monkeypatch):
     monkeypatch.setattr(retrieval, "ONNXMiniLM_L6_V2", lambda **kwargs: LocalEmbedding())
+    from homily_agent.rag.embeddings import LegacyMiniLMEncoder
+    monkeypatch.setattr(retrieval, "LegacyMiniLMEncoder", lambda ef: LegacyMiniLMEncoder(ef, dimensions=3))
     return retrieval.RetrievalService(persist_directory=str(tmp_path / "vectors"), min_similarity=-1)
 
 
@@ -74,3 +76,40 @@ def test_invalid_chunk_windows_fail_instead_of_hanging(size, overlap):
 def test_chunking_does_not_emit_redundant_tail():
     assert retrieval._chunk_text("abcdef", 6, 2) == ["abcdef"]
     assert retrieval._chunk_text("abcdefghijk", 6, 2) == ["abcdef", "efghij", "ijk"]
+
+
+def test_retrieval_preserves_chunk_identity(service):
+    service.add_documents(["source text"], ["canonical-id"])
+    assert service.retrieve("source text")[0].chunk_id == "canonical-id"
+
+
+@pytest.mark.parametrize("top_k", [0, -1, 101])
+def test_invalid_top_k(top_k):
+    with pytest.raises(ValueError):
+        retrieval.RetrievalService(top_k=top_k)
+
+
+@pytest.mark.parametrize("threshold", [-2, 2, float("nan"), float("inf")])
+def test_invalid_similarity(threshold):
+    with pytest.raises(ValueError):
+        retrieval.RetrievalService(min_similarity=threshold)
+
+
+def test_explicit_encoder_roles(service):
+    class Spy:
+        def __init__(self):
+            self.calls = []
+
+        def encode_passages(self, texts):
+            self.calls.append(("passages", texts))
+            return [[1.0, 0.0, 0.0] for _ in texts]
+
+        def encode_query(self, text):
+            self.calls.append(("query", text))
+            return [1.0, 0.0, 0.0]
+
+    spy = Spy()
+    service.encoder = spy
+    service.add_documents(["source"], ["id"])
+    assert service.retrieve("question")[0].chunk_id == "id"
+    assert spy.calls == [("passages", ["source"]), ("query", "question")]
