@@ -472,20 +472,21 @@ async def test_closer_draft_is_retained_when_both_miss_soft_target():
 
 @pytest.mark.asyncio
 async def test_exact_evidence_has_priority_and_survives_semantic_failure():
-    from homily_agent.rag.references import BibleReference
-    from homily_agent.rag.retrieval import ReferenceLookupResult
+    from homily_agent.rag.retrieval import MetadataFilter
 
     class CanonicalCorpus:
-        def lookup_reference(self, reference):
-            assert reference == BibleReference("Lc", 15, 11, 32)
-            return ReferenceLookupResult((
+        def lookup(self, filters, *, limit):
+            assert MetadataFilter("abbreviation", "eq", "Lc") in filters
+            assert MetadataFilter("verse_end", "gte", 11) in filters
+            assert limit == 32
+            return [
                 RetrievedDocument("first", "Bible", None, {
                     "source": "Bible", "abbreviation": "Lc", "chapter": 15, "verse_start": 1, "verse_end": 17,
                 }, "a"),
                 RetrievedDocument("second", "Bible", None, {
                     "source": "Bible", "abbreviation": "Lc", "chapter": 15, "verse_start": 16, "verse_end": 32,
                 }, "b"),
-            ), "complete")
+            ]
 
         def retrieve(self, query):
             raise RuntimeError("private query must not leak")
@@ -500,14 +501,12 @@ async def test_exact_evidence_has_priority_and_survives_semantic_failure():
 
 @pytest.mark.asyncio
 async def test_canonical_source_is_not_duplicated_or_silently_truncated():
-    from homily_agent.rag.retrieval import ReferenceLookupResult
-
-    small = RetrievedDocument("complete body", "CCC", None, {"paragraph_num": 263}, "ccc_263")
-    large = RetrievedDocument("x" * 2501, "CCC", None, {"paragraph_num": 264}, "ccc_264")
+    small = RetrievedDocument("complete body", "CCC", None, {"source": "CCC", "paragraph_num": 263}, "ccc_263")
+    large = RetrievedDocument("x" * 2501, "CCC", None, {"source": "CCC", "paragraph_num": 264}, "ccc_264")
 
     class CorpusWithOverlap:
-        def lookup_reference(self, reference):
-            return ReferenceLookupResult((small, large), "complete")
+        def lookup(self, filters, *, limit):
+            return [small]
 
         def retrieve(self, query):
             return [small, large]
@@ -524,11 +523,26 @@ async def test_canonical_source_is_not_duplicated_or_silently_truncated():
 @pytest.mark.asyncio
 async def test_lookup_failure_does_not_remove_semantic_fallback():
     class UnavailableLookup(Corpus):
-        def lookup_reference(self, reference):
+        def lookup(self, filters, *, limit):
             raise RuntimeError("unavailable")
 
     llm = Model(response(200, ["S1"]))
     _, sources = await HomilyGenerator(UnavailableLookup(), llm=llm).generate(
+        readings(), "mass", UserPreferences(target_word_count=200, themes=["CCC 263"])
+    )
+    assert sources == ["CCC §2447"]
+
+
+@pytest.mark.asyncio
+async def test_lookup_overflow_does_not_remove_semantic_fallback():
+    from homily_agent.rag.retrieval import LookupLimitExceeded
+
+    class OverflowingLookup(Corpus):
+        def lookup(self, filters, *, limit):
+            raise LookupLimitExceeded("overflow")
+
+    llm = Model(response(200, ["S1"]))
+    _, sources = await HomilyGenerator(OverflowingLookup(), llm=llm).generate(
         readings(), "mass", UserPreferences(target_word_count=200, themes=["CCC 263"])
     )
     assert sources == ["CCC §2447"]

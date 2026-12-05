@@ -4,8 +4,10 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import islice
+from typing import Literal
 
 from homily_agent.rag.bible_parser import BOOK_METADATA
+from homily_agent.rag.retrieval import MetadataFilter, RetrievalService, RetrievedDocument
 
 _ABBREVIATIONS = frozenset(meta["abb"] for meta in BOOK_METADATA.values())
 _ALIASES = {value.casefold(): value for value in _ABBREVIATIONS}
@@ -22,6 +24,8 @@ _BIBLE = re.compile(r"(.+?)\s+([0-9]{1,6})\s*[:,]\s*([0-9]{1,6})(?:\s*[-–—]\
 _CCC = re.compile(r"(?:CCC|Catechismo)\s*§?\s*([0-9]{1,6})", re.IGNORECASE)
 _MAX_REFERENCES = 8
 _MAX_ITEMS = 32
+_BIBLE_LOOKUP_LIMIT = 32
+_CCC_LOOKUP_LIMIT = 5
 
 
 def _positive(value: int) -> bool:
@@ -77,7 +81,7 @@ def parse_reference(text: str) -> Reference | None:
     return None
 
 
-def preference_references(values: Iterable[str]) -> tuple[Reference, ...]:
+def extract_references(values: Iterable[str]) -> tuple[Reference, ...]:
     """Accept whole preference items or explicit parenthesized locators."""
     found: dict[Reference, None] = {}
     for value in islice(values, _MAX_ITEMS):
@@ -117,3 +121,77 @@ def source_label(reference: Reference) -> str:
     if reference.verse_end != reference.verse_start:
         span += f"-{reference.verse_end}"
     return f"Bible {reference.abbreviation} {reference.chapter},{span}"
+
+
+def nominal_coverage(
+    requested: Reference, actual: Iterable[Reference],
+) -> tuple[Literal["complete", "partial", "not_found"], tuple[int, ...]]:
+    """Compare actual whole-source locators; metadata cannot prove verse text."""
+    if isinstance(requested, CatechismReference):
+        return ("complete" if requested in actual else "not_found"), ()
+    expected = set(range(requested.verse_start, requested.verse_end + 1))
+    covered: set[int] = set()
+    for locator in actual:
+        if (
+            isinstance(locator, BibleReference)
+            and locator.abbreviation == requested.abbreviation
+            and locator.chapter == requested.chapter
+        ):
+            covered.update(
+                range(max(requested.verse_start, locator.verse_start), min(requested.verse_end, locator.verse_end) + 1)
+            )
+    missing = tuple(sorted(expected - covered))
+    return ("not_found" if not covered else "partial" if missing else "complete"), missing
+
+
+@dataclass(frozen=True)
+class ReferenceLookupResult:
+    """Stored evidence and nominal coverage of the requested canonical locator."""
+
+    documents: tuple[RetrievedDocument, ...]
+    status: Literal["complete", "partial", "not_found"]
+    missing_verses: tuple[int, ...] = ()
+
+
+def resolve_reference(retrieval: RetrievalService, reference: Reference) -> ReferenceLookupResult:
+    """Resolve canonical metadata through the generic exact lookup primitive."""
+    if isinstance(reference, BibleReference):
+        filters = [
+            MetadataFilter("source", "eq", "Bible"),
+            MetadataFilter("abbreviation", "eq", reference.abbreviation),
+            MetadataFilter("chapter", "eq", reference.chapter),
+            MetadataFilter("verse_start", "lte", reference.verse_end),
+            MetadataFilter("verse_end", "gte", reference.verse_start),
+        ]
+        limit = _BIBLE_LOOKUP_LIMIT
+    elif isinstance(reference, CatechismReference):
+        filters = [
+            MetadataFilter("source", "eq", "CCC"),
+            MetadataFilter("paragraph_num", "eq", reference.paragraph),
+        ]
+        limit = _CCC_LOOKUP_LIMIT
+    else:
+        raise TypeError("Unsupported reference type")
+
+    documents = retrieval.lookup(filters, limit=limit)
+    locators: list[Reference] = []
+    for document in documents:
+        actual = metadata_reference(document.metadata)
+        if isinstance(reference, BibleReference) and isinstance(actual, BibleReference):
+            if (
+                actual.abbreviation != reference.abbreviation
+                or actual.chapter != reference.chapter
+                or actual.verse_start > reference.verse_end
+                or actual.verse_end < reference.verse_start
+            ):
+                raise ValueError("Canonical source outside requested range")
+        elif actual is None or actual != reference:
+            raise ValueError("Canonical source metadata mismatch")
+        locators.append(actual)
+
+    ordered = sorted(
+        documents,
+        key=lambda doc: (doc.metadata.get("verse_start", 0), doc.metadata.get("verse_end", 0), doc.chunk_id or ""),
+    )
+    status, missing = nominal_coverage(reference, locators)
+    return ReferenceLookupResult(tuple(ordered), status, missing)

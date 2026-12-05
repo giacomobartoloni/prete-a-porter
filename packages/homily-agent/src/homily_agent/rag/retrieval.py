@@ -1,15 +1,14 @@
 """
-Retrieval service for querying the theological knowledge base.
+Document retrieval and local corpus storage.
 """
 
 import logging
 import math
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
-
-from homily_agent.rag.references import BibleReference, CatechismReference, Reference, metadata_reference
 
 logger = logging.getLogger(__name__)
 
@@ -43,17 +42,38 @@ class RetrievedDocument:
 
 
 @dataclass(frozen=True)
-class ReferenceLookupResult:
-    """Stored evidence and nominal coverage; exact matches have no cosine score."""
+class MetadataFilter:
+    """One validated, backend-neutral scalar metadata predicate."""
 
-    documents: tuple[RetrievedDocument, ...]
-    status: Literal["complete", "partial", "not_found"]
-    missing_verses: tuple[int, ...] = ()
+    field: str
+    operator: Literal["eq", "lte", "gte"]
+    value: str | int | float | bool
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.field, str)
+            or not self.field
+            or self.field != self.field.strip()
+            or self.field.startswith("$")
+        ):
+            raise ValueError("Invalid metadata field")
+        if self.operator not in ("eq", "lte", "gte"):
+            raise ValueError("Unsupported metadata operator")
+        if type(self.value) not in (str, int, float, bool):
+            raise ValueError("Metadata filter requires a scalar value")
+        if isinstance(self.value, float) and not math.isfinite(self.value):
+            raise ValueError("Metadata filter requires a finite value")
+        if self.operator != "eq" and type(self.value) not in (int, float):
+            raise ValueError("Range filters require numeric values")
+
+
+class LookupLimitExceeded(ValueError):
+    """The complete result set exceeds the requested lookup bound."""
 
 
 class RetrievalService:
     """
-    Service for retrieving relevant documents from the theological knowledge base.
+    Service for retrieving documents from a local corpus.
 
     Uses ChromaDB for vector storage and similarity search.
 
@@ -183,51 +203,51 @@ class RetrievalService:
         logger.debug(f"Retrieved {len(documents)} documents for query: {query[:50]}...")
         return documents
 
-    def lookup_reference(self, reference: Reference) -> ReferenceLookupResult:
-        """Read overlapping canonical chunks without creating an index or encoding a query."""
+    def lookup(self, filters: Sequence[MetadataFilter], *, limit: int) -> list[RetrievedDocument]:
+        """Read a complete bounded metadata match set, without query embeddings.
+
+        All filters are ANDed. An over-limit match set raises rather than
+        returning an arbitrary subset. Complete matches are sorted by ID.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Lookup limit must be between 1 and 100")
+        if not 1 <= len(filters) <= 16 or not all(isinstance(item, MetadataFilter) for item in filters):
+            raise ValueError("Lookup requires 1 to 16 metadata filters")
+
+        clauses = [{item.field: {f"${item.operator}": item.value}} for item in filters]
+        where = clauses[0] if len(clauses) == 1 else {"$and": clauses}
         self._ensure_client()
         collection = self.collection
         if collection is None:
             collection = self.client.get_collection(self.collection_name, embedding_function=None)
-        if isinstance(reference, BibleReference):
-            clauses = [
-                {"source": "Bible"},
-                {"abbreviation": reference.abbreviation},
-                {"chapter": reference.chapter},
-                {"verse_start": {"$lte": reference.verse_end}},
-                {"verse_end": {"$gte": reference.verse_start}},
-            ]
-        elif isinstance(reference, CatechismReference):
-            clauses = [{"source": "CCC"}, {"paragraph_num": reference.paragraph}]
-        else:
-            raise TypeError("Unsupported reference type")
-        rows = collection.get(where={"$and": clauses}, include=["documents", "metadatas"])
+        rows = collection.get(where=where, limit=limit + 1, include=["documents", "metadatas"])
+        if len(rows["ids"]) > limit:
+            raise LookupLimitExceeded("Metadata lookup exceeded its result limit")
+
         documents: list[RetrievedDocument] = []
-        covered: set[int] = set()
         seen: set[str] = set()
         for identifier, body, metadata in zip(rows["ids"], rows["documents"], rows["metadatas"], strict=True):
-            actual = metadata_reference(metadata or {})
-            if not isinstance(identifier, str) or not identifier or identifier in seen or not isinstance(body, str) or not body.strip():
-                raise ValueError("Invalid canonical source record")
-            if isinstance(reference, BibleReference) and isinstance(actual, BibleReference):
-                first = max(reference.verse_start, actual.verse_start)
-                last = min(reference.verse_end, actual.verse_end)
-                if actual.abbreviation != reference.abbreviation or actual.chapter != reference.chapter or first > last:
-                    raise ValueError("Canonical source outside requested range")
-                covered.update(range(first, last + 1))
-            elif not isinstance(reference, CatechismReference) or actual != reference:
-                raise ValueError("Canonical source metadata mismatch")
+            if (
+                not isinstance(identifier, str)
+                or not identifier
+                or identifier in seen
+                or not isinstance(body, str)
+                or not body.strip()
+                or not isinstance(metadata, dict)
+            ):
+                raise ValueError("Invalid metadata lookup record")
             seen.add(identifier)
-            documents.append(RetrievedDocument(body, metadata["source"], None, metadata, identifier))
-        documents.sort(key=lambda doc: (doc.metadata.get("verse_start", 0), doc.metadata.get("verse_end", 0), doc.chunk_id or ""))
-        missing = (
-            tuple(sorted(set(range(reference.verse_start, reference.verse_end + 1)) - covered))
-            if isinstance(reference, BibleReference) else ()
-        )
-        status: Literal["complete", "partial", "not_found"] = (
-            "not_found" if not documents else "partial" if missing else "complete"
-        )
-        return ReferenceLookupResult(tuple(documents), status, missing)
+            source = metadata.get("source")
+            documents.append(
+                RetrievedDocument(
+                    content=body,
+                    source=source if isinstance(source, str) else "unknown",
+                    score=None,
+                    metadata=metadata,
+                    chunk_id=identifier,
+                )
+            )
+        return sorted(documents, key=lambda document: document.chunk_id or "")
 
     def get_document_count(self) -> int:
         """

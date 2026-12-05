@@ -10,8 +10,14 @@ from prete_agent_support.llm import create_llm
 from homily_agent.blocking import run_blocking
 from homily_agent.composition import compose, effective_word_target
 from homily_agent.rag import RetrievalService
-from homily_agent.rag.references import Reference, metadata_reference, preference_references, source_label
-from homily_agent.rag.retrieval import RetrievedDocument
+from homily_agent.rag.references import (
+    Reference,
+    extract_references,
+    metadata_reference,
+    resolve_reference,
+    source_label,
+)
+from homily_agent.rag.retrieval import LookupLimitExceeded, RetrievedDocument
 from homily_agent.state import GeneratedHomily, LiturgicalReading, UserPreferences
 
 logger = logging.getLogger(__name__)
@@ -65,7 +71,9 @@ class HomilyGenerator:
         documents: list[RetrievedDocument] = []
         for reference in references:
             try:
-                result = self.retrieval_service.lookup_reference(reference)
+                result = resolve_reference(self.retrieval_service, reference)
+            except LookupLimitExceeded:
+                logger.warning("Canonical reference lookup exceeded its result limit")
             except Exception:
                 logger.warning("Canonical reference lookup unavailable")
             else:
@@ -123,7 +131,7 @@ class HomilyGenerator:
         query = " ".join(
             [occasion, liturgical_data.gospel.text[:1200], *(preferences.themes or []), *(preferences.parables or [])]
         )
-        references = preference_references([*(preferences.parables or []), *(preferences.themes or [])])
+        references = extract_references([*(preferences.parables or []), *(preferences.themes or [])])
         request = {
             "operation": "refine" if existing_draft is not None else "generate",
             "readings": liturgical_data.model_dump(),

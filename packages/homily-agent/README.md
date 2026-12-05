@@ -205,7 +205,27 @@ still exhausted8192 tokens. Treat these as scenario measurements; select support
 budgets and verify complete workflows for another deployment or model.
 
 
-### Canonical reference retrieval
+### Metadata-based retrieval and reference resolution
+
+The storage-level `RetrievalService.lookup(filters, limit=...)` accepts
+immutable, backend-neutral `MetadataFilter(field, operator, value)`
+predicates. It supports AND-only scalar equality and numeric inclusive bounds
+(`eq`, `lte`, `gte`). One to 16 predicates and an explicit limit of 1 to 100
+are required. The Chroma adapter translates predicates to native metadata
+filters; it reads an existing collection without initializing an encoder.
+Exact results have stable chunk IDs, no cosine score, and deterministic ID
+order. If the matching set exceeds the limit, lookup raises
+`LookupLimitExceeded` rather than returning an arbitrary partial set.
+No document type, reference syntax or domain coverage logic is built into
+this API. It is an internal primitive, not an unrestricted public query tool.
+
+`rag/references.py` is the domain adapter: it parses canonical references,
+builds the metadata predicates, validates returned locators, checks nominal
+coverage and formats source labels. It bounds Bible matches to 32 records and
+CCC matches to five. An over-limit result is an unavailable lookup, not an
+absent source. A future backend must preserve these semantics and scope
+queries to the active corpus/release; this PR does not implement a new store.
+
 
 The existing `parables` and `themes` preferences may contain a supported
 single-chapter reference or one explicit parenthesized locator, such as
