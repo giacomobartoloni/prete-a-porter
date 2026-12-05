@@ -3,6 +3,8 @@
 import json
 import logging
 import os
+import time
+from collections import Counter
 from typing import Any
 
 from prete_agent_support.llm import create_llm
@@ -14,6 +16,7 @@ from homily_agent.rag.references import (
     Reference,
     extract_references,
     metadata_reference,
+    nominal_coverage,
     resolve_reference,
     source_label,
 )
@@ -66,27 +69,43 @@ class HomilyGenerator:
         return self.llm
 
     def _sources(self, query: str, references: tuple[Reference, ...] = ()) -> list[dict[str, str]]:
+        started = time.perf_counter()
         if self.retrieval_service is None:
+            logger.info("rag_context status=disabled requested_references=%d supplied=0", len(references))
             return []
         documents: list[RetrievedDocument] = []
+        lookup_counts: Counter[str] = Counter()
         for reference in references:
             try:
                 result = resolve_reference(self.retrieval_service, reference)
             except LookupLimitExceeded:
+                lookup_counts["overflow"] += 1
                 logger.warning("Canonical reference lookup exceeded its result limit")
             except Exception:
+                lookup_counts["unavailable"] += 1
                 logger.warning("Canonical reference lookup unavailable")
             else:
+                lookup_counts[result.status] += 1
                 documents.extend(result.documents)
+        exact_candidates = len(documents)
+        semantic_status = "empty"
+        semantic_candidates = 0
         try:
-            documents.extend(self.retrieval_service.retrieve(query))
+            semantic = self.retrieval_service.retrieve(query)
+            semantic_candidates = len(semantic)
+            semantic_status = "ready" if semantic else "empty"
+            documents.extend(semantic)
         except Exception:
+            semantic_status = "unavailable"
             logger.warning("Semantic retrieval unavailable; retaining canonical evidence")
         sources: list[dict[str, str]] = []
         seen: set[str] = set()
         remaining = 11998
-        for document in documents:
+        duplicates = budget_skipped = truncated = 0
+        supplied_locators: list[Reference] = []
+        for index, document in enumerate(documents):
             if document.chunk_id is not None and document.chunk_id in seen:
+                duplicates += 1
                 continue
             actual = metadata_reference({"source": document.source, **(document.metadata or {})})
             label = source_label(actual) if actual is not None else document.source[:512]
@@ -94,6 +113,7 @@ class HomilyGenerator:
             overhead = len(json.dumps(source, ensure_ascii=False)) + 2
             available = min(2500, remaining - overhead)
             if available <= 0:
+                budget_skipped += len(documents) - index
                 break
             body = document.content.strip()
             if actual is not None:
@@ -101,6 +121,7 @@ class HomilyGenerator:
                 source["content"] = body
                 cost = len(json.dumps(source, ensure_ascii=False)) + 2
                 if len(body) > 2500 or cost > remaining:
+                    budget_skipped += 1
                     continue
             else:
                 source["content"] = body[:available]
@@ -113,9 +134,31 @@ class HomilyGenerator:
             if not source["content"]:
                 continue
             sources.append(source)
+            if actual is not None:
+                supplied_locators.append(actual)
+            elif source["content"] != body:
+                truncated += 1
             if document.chunk_id is not None:
                 seen.add(document.chunk_id)
             remaining -= cost
+        supplied_counts = Counter(nominal_coverage(ref, supplied_locators)[0] for ref in references)
+        status = "ready" if sources else (
+            "unavailable"
+            if semantic_status == "unavailable" or lookup_counts["unavailable"] or lookup_counts["overflow"]
+            else "empty"
+        )
+        logger.info(
+            "rag_context status=%s semantic=%s requested_references=%d lookup_complete=%d "
+            "lookup_partial=%d lookup_not_found=%d lookup_unavailable=%d lookup_overflow=%d exact_candidates=%d "
+            "semantic_candidates=%d supplied=%d supplied_complete=%d supplied_partial=%d "
+            "supplied_not_found=%d duplicates=%d budget_skipped=%d truncated=%d "
+            "serialized_chars=%d duration_ms=%.1f",
+            status, semantic_status, len(references), lookup_counts["complete"], lookup_counts["partial"],
+            lookup_counts["not_found"], lookup_counts["unavailable"], lookup_counts["overflow"],
+            exact_candidates, semantic_candidates,
+            len(sources), supplied_counts["complete"], supplied_counts["partial"], supplied_counts["not_found"],
+            duplicates, budget_skipped, truncated, 11998 - remaining, (time.perf_counter() - started) * 1000,
+        )
         return sources
 
     async def generate(
