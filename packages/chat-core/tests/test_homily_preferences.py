@@ -7,7 +7,8 @@ from chat_core import tools
 
 
 @pytest.mark.asyncio
-async def test_word_count_and_revision_constraints_reach_specialist_without_retries(monkeypatch):
+@pytest.mark.parametrize("operation", ["generate", "refine"])
+async def test_word_count_and_revision_constraints_reach_specialist_without_retries(monkeypatch, operation):
     from chat_core import remote_agents
 
     observed = []
@@ -30,15 +31,21 @@ async def test_word_count_and_revision_constraints_reach_specialist_without_retr
         "psalm": {"reference": "Sal 23", "text": "salmo"},
         "gospel": {"reference": "Mt 5", "text": "beati gli operatori di pace"},
     }
-    prefs = {"target_word_count": 200, "instructions": "Riscrivi con una lite tra fratelli", "target_audience": "youth"}
-    result = await tools.request_homily_refinement(data, "mass", prefs, "Bozza integrale")
+    prefs = {"target_word_count": 200, "instructions": "Riscrivi con una lite tra fratelli", "target_audience": "youth", "parables": ["Figlio prodigo (Lc 15,11-32)"], "themes": ["CCC §263"]}
+    if operation == "generate":
+        result = await tools.request_homily_generation(data, "mass", prefs)
+    else:
+        result = await tools.request_homily_refinement(data, "mass", prefs, "Bozza integrale")
     assert result["status"] == "success"
     assert len(observed) == 1
     url, payload, timeout = observed[0]
     assert url.endswith(":8002")
-    assert payload["operation"] == "refine"
+    assert payload["operation"] == operation
     assert payload["preferences"] == prefs
-    assert payload["existing_draft"] == "Bozza integrale"
+    if operation == "refine":
+        assert payload["existing_draft"] == "Bozza integrale"
+    else:
+        assert "existing_draft" not in payload
     assert timeout == 110
 
 

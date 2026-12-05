@@ -203,3 +203,62 @@ and JSON object mode: two complete browser workflows measured499→220 and503→
 body words after reload. This profile takes longer and one isolated generation
 still exhausted8192 tokens. Treat these as scenario measurements; select supported
 budgets and verify complete workflows for another deployment or model.
+
+
+### Metadata-based retrieval and reference resolution
+
+The storage-level `RetrievalService.lookup(filters, limit=...)` accepts
+immutable, backend-neutral `MetadataFilter(field, operator, value)`
+predicates. It supports AND-only scalar equality and numeric inclusive bounds
+(`eq`, `lte`, `gte`). One to 16 predicates and an explicit limit of 1 to 100
+are required. The Chroma adapter translates predicates to native metadata
+filters; it reads an existing collection without initializing an encoder.
+Exact results have stable chunk IDs, no cosine score, and deterministic ID
+order. If the matching set exceeds the limit, lookup raises
+`LookupLimitExceeded` rather than returning an arbitrary partial set.
+No document type, reference syntax or domain coverage logic is built into
+this API. It is an internal primitive, not an unrestricted public query tool.
+
+`rag/references.py` is the domain adapter: it parses canonical references,
+builds the metadata predicates, validates returned locators, checks nominal
+coverage and formats source labels. It bounds Bible matches to 32 records and
+CCC matches to five. An over-limit result is an unavailable lookup, not an
+absent source. A future backend must preserve these semantics and scope
+queries to the active corpus/release; this PR does not implement a new store.
+
+
+The existing `parables` and `themes` preferences may contain a supported
+single-chapter reference or one explicit parenthesized locator, such as
+`Figlio prodigo (Lc 15,11-32)` or `CCC §263`. The Homily Agent first looks up
+overlapping stored ranges by metadata, without computing an embedding, then
+adds semantic results independently. No new A2A operation or ingestion is
+required. Unsupported, ambiguous (including bare `Gn`), chapter-only or
+discontinuous locators are not guessed. References are bounded to eight
+distinct locators from the first 32 preference items.
+
+Legacy chunk metadata establishes nominal span coverage, not individual verse
+boundaries. Canonical labels describe the actual stored ranges. Complete
+canonical bodies that fit the existing context budget are supplied first;
+oversized canonical bodies are skipped rather than mislabeled after
+truncation. Existing generic text retains bounded excerpts. A lookup or
+semantic failure does not invalidate evidence obtained by the other path.
+The public sources list remains model-declared attribution to supplied
+evidence, not a guarantee of theological correctness.
+
+#### Lookup semantics and verification
+
+Positive predicates exclude missing metadata fields. Integers and floats
+compare numerically; boolean and string values remain distinct. The real
+Chroma fixtures exercise these semantics; a future PostgreSQL adapter must
+pass the same cases against the active release, rather than merely share the
+Python signature. The record limit is not a byte, scan-cost or timeout
+guarantee, and the internal lookup is not an authorization boundary.
+
+The incoming reference strings are preferences, not authenticated evidence
+of user authorship. A successful lookup proves a stored metadata match, not
+that the upstream model selected the reference intended by the user. Both
+generation and refinement forward supplied locator strings unchanged. A
+refinement must resupply the still-relevant locators; the stable profile does
+not automatically persist themes or parables. Do not retain obsolete references
+when the user changes the requested passage. Owner live resume and refinement
+verification remains necessary.
