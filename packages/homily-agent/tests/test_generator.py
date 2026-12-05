@@ -320,8 +320,11 @@ async def test_blank_draft_is_rejected_before_model_call():
 
 
 @pytest.mark.asyncio
-async def test_second_oversized_draft_can_remove_only_complete_optional_sentences():
-    draft = response(200)
+async def test_second_oversized_draft_can_remove_only_complete_optional_sentences(caplog):
+    import logging
+
+    caplog.set_level(logging.INFO)
+    draft = response(200, ["S1"])
     # 275 words: all practical narrative stays; optional sentences can be omitted.
     for key in draft:
         if key != "used_source_ids":
@@ -330,8 +333,12 @@ async def test_second_oversized_draft_can_remove_only_complete_optional_sentence
         " Due fratelli litigano per un gioco e scelgono di ascoltarsi prima di chiedersi perdono sinceramente."
     )
     model = Model(draft)
-    homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", UserPreferences(target_word_count=200))
+    homily, sources = await HomilyGenerator(Corpus(), llm=model).generate(
+        readings(), "mass", UserPreferences(target_word_count=200)
+    )
     assert len(model.requests) == 2
+    assert sources == []
+    assert "rag_attribution_withheld reason=editorial_compression declared=1" in caplog.text
     assert homily.practical_application.content == draft["practical_application"]["content"]
     count = sum(len(getattr(homily, key).content.split()) for key in draft if key != "used_source_ids")
     assert 170 <= count <= 230
@@ -626,3 +633,13 @@ async def test_context_log_distinguishes_overflow_from_missing_reference(caplog)
     assert "lookup_overflow=1" in caplog.text
     assert "lookup_not_found=0" in caplog.text
     assert "private metadata must not leak" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_no_sentence_compression_retains_structurally_valid_attribution():
+    model = Model(response(280, ["S1"]))
+    _, sources = await HomilyGenerator(Corpus(), llm=model).generate(
+        readings(), "mass", UserPreferences(target_word_count=200)
+    )
+    assert len(model.requests) == 2
+    assert sources == ["CCC §2447"]

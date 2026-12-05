@@ -245,6 +245,24 @@ semantic failure does not invalidate evidence obtained by the other path.
 The public sources list remains model-declared attribution to supplied
 evidence, not a guarantee of theological correctness.
 
+#### Lookup semantics and verification
+
+Positive predicates exclude missing metadata fields. Integers and floats
+compare numerically; boolean and string values remain distinct. The real
+Chroma fixtures exercise these semantics; a future PostgreSQL adapter must
+pass the same cases against the active release, rather than merely share the
+Python signature. The record limit is not a byte, scan-cost or timeout
+guarantee, and the internal lookup is not an authorization boundary.
+
+The incoming reference strings are preferences, not authenticated evidence
+of user authorship. A successful lookup proves a stored metadata match, not
+that the upstream model selected the reference intended by the user. Both
+generation and refinement forward supplied locator strings unchanged. A
+refinement must resupply the still-relevant locators; the stable profile does
+not automatically persist themes or parables. Do not retain obsolete references
+when the user changes the requested passage. Owner live resume and refinement
+verification remains necessary.
+
 
 ### Grounding diagnostics
 
@@ -261,3 +279,12 @@ Metadata lookup result-limit overflow is recorded separately from absent
 references and backend unavailability; it never counts as a missing source.
 The generic lookup contains no canonical coverage policy. That policy lives
 in the resolver and is reused when measuring the supplied context.
+
+The final editorial sentence-fitting step may remove sentences after the
+model has declared its source IDs. Because the current output schema does not
+map claims to individual sources, successful deterministic compression
+withholds all of that attempt's declared source IDs and records only their
+count. An unchanged draft retains structurally valid declarations. This
+conservative policy can omit sources that remain relevant; it does not
+establish entailment or mean that retrieval returned no evidence. No extra
+model call or per-sentence attribution schema is introduced.

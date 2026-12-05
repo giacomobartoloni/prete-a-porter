@@ -215,8 +215,10 @@ class RetrievalService:
     def lookup(self, filters: Sequence[MetadataFilter], *, limit: int) -> list[RetrievedDocument]:
         """Read a complete bounded metadata match set, without query embeddings.
 
-        All filters are ANDed. An over-limit match set raises rather than
-        returning an arbitrary subset. Complete matches are sorted by ID.
+        All filters are ANDed. Missing fields never match. Numeric values
+        compare across int/float; booleans and strings are separate types.
+        An over-limit match set raises rather than returning an arbitrary
+        subset. Complete matches are sorted by ID.
         """
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Lookup limit must be between 1 and 100")

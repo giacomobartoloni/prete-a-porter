@@ -199,6 +199,14 @@ def _fit_complete_sentences(draft: Draft, maximum: int, minimum: int) -> Draft:
             getattr(edited, key).content = " ".join(
                 sentence for index, sentence in enumerate(sentences) if (key, index) not in chosen
             )
+    # Declarations refer to the unedited draft. Without claim-level mappings,
+    # retaining any of them would imply evidence we cannot verify after editing.
+    if edited.used_source_ids:
+        logger.info(
+            "rag_attribution_withheld reason=editorial_compression declared=%d",
+            len(edited.used_source_ids),
+        )
+        edited.used_source_ids = []
     logger.info("Homily compressed by complete sentences: %s -> %s words", count, _count(edited))
     return edited
 

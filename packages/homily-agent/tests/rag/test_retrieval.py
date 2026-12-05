@@ -180,3 +180,50 @@ def test_metadata_lookup_rejects_malformed_records(service, monkeypatch, rows):
     monkeypatch.setattr(type(service.collection), "get", lambda *args, **kwargs: rows)
     with pytest.raises(ValueError):
         service.lookup([retrieval.MetadataFilter("source", "eq", "manual")], limit=2)
+
+
+@pytest.fixture
+def scalar_documents(service):
+    service.add_documents(
+        ["integer", "float", "boolean", "string", "missing", "higher", "lower"],
+        ["int", "float", "bool", "str", "missing", "higher", "lower"],
+        [
+            {"source": "fixture", "value": 1},
+            {"source": "fixture", "value": 1.0},
+            {"source": "fixture", "value": True},
+            {"source": "fixture", "value": "1"},
+            {"source": "fixture"},
+            {"source": "fixture", "value": 1.5},
+            {"source": "fixture", "value": 0.5},
+        ],
+    )
+    return service
+
+
+@pytest.mark.parametrize(
+    "operator,value,expected",
+    [
+        ("eq", 1, ["float", "int"]),
+        ("eq", 1.0, ["float", "int"]),
+        ("eq", True, ["bool"]),
+        ("eq", "1", ["str"]),
+        ("gte", 1, ["float", "higher", "int"]),
+        ("lte", 1.0, ["float", "int", "lower"]),
+        ("eq", False, []),
+    ],
+)
+def test_metadata_scalar_semantics(scalar_documents, operator, value, expected):
+    result = scalar_documents.lookup(
+        [retrieval.MetadataFilter("value", operator, value)], limit=10
+    )
+    assert [doc.chunk_id for doc in result] == expected
+
+
+def test_retrieval_debug_log_does_not_contain_query(service, caplog):
+    import logging
+
+    service.add_documents(["fixture"], ["fixture"])
+    caplog.set_level(logging.DEBUG, logger=retrieval.__name__)
+    service.retrieve("PRIVATE_QUERY_SENTINEL")
+    assert "Retrieved 1 documents" in caplog.text
+    assert "PRIVATE_QUERY_SENTINEL" not in caplog.text
