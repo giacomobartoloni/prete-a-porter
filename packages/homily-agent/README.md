@@ -244,3 +244,21 @@ truncation. Existing generic text retains bounded excerpts. A lookup or
 semantic failure does not invalidate evidence obtained by the other path.
 The public sources list remains model-declared attribution to supplied
 evidence, not a guarantee of theological correctness.
+
+#### Lookup semantics and verification
+
+Positive predicates exclude missing metadata fields. Integers and floats
+compare numerically; boolean and string values remain distinct. The real
+Chroma fixtures exercise these semantics; a future PostgreSQL adapter must
+pass the same cases against the active release, rather than merely share the
+Python signature. The record limit is not a byte, scan-cost or timeout
+guarantee, and the internal lookup is not an authorization boundary.
+
+The incoming reference strings are preferences, not authenticated evidence
+of user authorship. A successful lookup proves a stored metadata match, not
+that the upstream model selected the reference intended by the user. Both
+generation and refinement forward supplied locator strings unchanged. A
+refinement must resupply the still-relevant locators; the stable profile does
+not automatically persist themes or parables. Do not retain obsolete references
+when the user changes the requested passage. Owner live resume and refinement
+verification remains necessary.

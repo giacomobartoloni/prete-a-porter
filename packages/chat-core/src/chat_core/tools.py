@@ -979,7 +979,7 @@ async def generate_homily(
             - target_word_count: integer 50..3000, approximate word target (overrides length)
             - max_word_count: integer 50..3000, hard maximum for the four section bodies
             - instructions: full user request including celebration, examples and revision constraints
-            - themes: list of additional themes
+            - themes: list of additional themes; preserve explicitly supplied canonical references
             - metaphors: list of metaphors to use
             - analogies: list of analogies to use
             - parables: list of biblical parables to reference; preserve explicitly supplied canonical references in parentheses, never invent a reference
@@ -1018,7 +1018,9 @@ async def refine_homily(
     Args:
         liturgical_data: JSON string with liturgical readings data
         occasion: Type of liturgical occasion
-        preferences: Optional JSON string; include the full revision request in instructions
+        preferences: Optional JSON string; include the full revision request in instructions.
+            Resupply still-relevant explicit canonical references in parables/themes;
+            preserve their locators, honor replacements/removals, and never invent references.
         preference_changes: Optional JSON object containing only stable preferences explicitly
             changed by the CURRENT user request: target_audience, tone, length,
             target_word_count or max_word_count. Omit unchanged preferences; a new
