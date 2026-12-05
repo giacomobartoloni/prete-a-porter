@@ -12,8 +12,15 @@ from prete_agent_support.llm import create_llm
 from homily_agent.blocking import run_blocking
 from homily_agent.composition import compose, effective_word_target
 from homily_agent.rag import RetrievalService
-from homily_agent.rag.references import Reference, metadata_reference, nominal_coverage, preference_references, source_label
-from homily_agent.rag.retrieval import RetrievedDocument
+from homily_agent.rag.references import (
+    Reference,
+    extract_references,
+    metadata_reference,
+    nominal_coverage,
+    resolve_reference,
+    source_label,
+)
+from homily_agent.rag.retrieval import LookupLimitExceeded, RetrievedDocument
 from homily_agent.state import GeneratedHomily, LiturgicalReading, UserPreferences
 
 logger = logging.getLogger(__name__)
@@ -70,7 +77,10 @@ class HomilyGenerator:
         lookup_counts: Counter[str] = Counter()
         for reference in references:
             try:
-                result = self.retrieval_service.lookup_reference(reference)
+                result = resolve_reference(self.retrieval_service, reference)
+            except LookupLimitExceeded:
+                lookup_counts["overflow"] += 1
+                logger.warning("Canonical reference lookup exceeded its result limit")
             except Exception:
                 lookup_counts["unavailable"] += 1
                 logger.warning("Canonical reference lookup unavailable")
@@ -133,16 +143,19 @@ class HomilyGenerator:
             remaining -= cost
         supplied_counts = Counter(nominal_coverage(ref, supplied_locators)[0] for ref in references)
         status = "ready" if sources else (
-            "unavailable" if semantic_status == "unavailable" or lookup_counts["unavailable"] else "empty"
+            "unavailable"
+            if semantic_status == "unavailable" or lookup_counts["unavailable"] or lookup_counts["overflow"]
+            else "empty"
         )
         logger.info(
             "rag_context status=%s semantic=%s requested_references=%d lookup_complete=%d "
-            "lookup_partial=%d lookup_not_found=%d lookup_unavailable=%d exact_candidates=%d "
+            "lookup_partial=%d lookup_not_found=%d lookup_unavailable=%d lookup_overflow=%d exact_candidates=%d "
             "semantic_candidates=%d supplied=%d supplied_complete=%d supplied_partial=%d "
             "supplied_not_found=%d duplicates=%d budget_skipped=%d truncated=%d "
             "serialized_chars=%d duration_ms=%.1f",
             status, semantic_status, len(references), lookup_counts["complete"], lookup_counts["partial"],
-            lookup_counts["not_found"], lookup_counts["unavailable"], exact_candidates, semantic_candidates,
+            lookup_counts["not_found"], lookup_counts["unavailable"], lookup_counts["overflow"],
+            exact_candidates, semantic_candidates,
             len(sources), supplied_counts["complete"], supplied_counts["partial"], supplied_counts["not_found"],
             duplicates, budget_skipped, truncated, 11998 - remaining, (time.perf_counter() - started) * 1000,
         )
@@ -161,7 +174,7 @@ class HomilyGenerator:
         query = " ".join(
             [occasion, liturgical_data.gospel.text[:1200], *(preferences.themes or []), *(preferences.parables or [])]
         )
-        references = preference_references([*(preferences.parables or []), *(preferences.themes or [])])
+        references = extract_references([*(preferences.parables or []), *(preferences.themes or [])])
         request = {
             "operation": "refine" if existing_draft is not None else "generate",
             "readings": liturgical_data.model_dump(),
