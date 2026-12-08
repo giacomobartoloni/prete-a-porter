@@ -23,6 +23,7 @@ jobs:
           A2A_BASIC_AUTH_USERNAME: fixture
           A2A_BASIC_AUTH_PASSWORD: fixture
         run: |
+          cp .env.example .env
           docker compose --env-file .env.example -f docker-compose.yml -f deploy/mcp/docker-compose.mcp.yml config --quiet
       - name: Test MCP
         working-directory: packages/chat-orchestrator
