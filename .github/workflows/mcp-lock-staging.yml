@@ -1,0 +1,22 @@
+name: MCP lock staging
+on:
+  push:
+    branches: [feat/mcp-chat-entrypoint]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Resolve lock
+        working-directory: packages/chat-orchestrator
+        run: |
+          uv lock
+          echo 'MCP_LOCK_DIFF_START'
+          git diff --no-color -- uv.lock
+          echo 'MCP_LOCK_DIFF_END'
+      - name: Test MCP
+        working-directory: packages/chat-orchestrator
+        run: uv run --locked --extra dev pytest tests/test_mcp_entrypoint.py

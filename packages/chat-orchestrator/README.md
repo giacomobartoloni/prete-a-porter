@@ -135,3 +135,37 @@ Compose sets every `ENABLE_*_GENERATION=False`. Persisted OpenWebUI settings
 override environment defaults, so for an existing install also disable them in
 **Admin Panel > Settings > Interface > Tasks**. Do not use
 `RESET_CONFIG_ON_START` — it clears all persisted OpenWebUI configuration.
+
+## Experimental MCP entry point (local only)
+
+The optional Streamable HTTP endpoint `http://127.0.0.1:8000/mcp` exposes one
+tool, `chat`, through the official MCP Python SDK. It delegates to
+`chat_core.application.run_chat`, not to `/v1` or to a separate supervisor.
+It is disabled unless `MCP_ENABLED=true`. Set a separate random ASCII
+`MCP_API_KEY` of at least 32 characters in the orchestrator's environment.
+The default Compose loopback binding is required; do not add a Caddy route
+or expose the port publicly. Every request needs `Authorization: Bearer <key>`.
+Only loopback Host values on port 8000 and absent or same-origin HTTP Origin
+are accepted. This is a trusted local experiment, not MCP OAuth authorization.
+
+Use a Streamable HTTP client supporting custom headers (e.g. MCP Inspector).
+Discover `chat` and call with:
+```json
+{"messages":[{"role":"user","content":"Prepara un'omelia per domenica."}],
+ "preferences":{"target_audience":"youth","length":"short"}}
+```
+The typed result contains `message.role` and `message.content` in
+`structuredContent`, with SDK-generated text compatibility content. Preserve
+returned references and treat homilies as drafts requiring pastoral review.
+Send the relevant full alternating user/assistant history on each turn, including
+the earlier draft; no server-side conversation or MCP session is used. This
+buffered adapter does not restore Chainlit's structured liturgy/draft state or
+its preference overrides; preferences use the existing buffered core path.
+Progress (when requested) reports start and completion, not token deltas.
+The core timeout applies; there is no remote cancellation guarantee.
+All local MCP callers share one quota bucket in the existing SQLite limiter;
+two simultaneous invocations are admitted per process, with no queue.
+Bounds: 40 messages, 16,000 characters per message, 64,000 total, 256 KiB
+HTTP body. System roles, multimodal inputs and arbitrary preference keys are
+not accepted. No OAuth, public remote host support, resources, Apps, or specialist
+tools are included. Disable MCP and restart to roll back.

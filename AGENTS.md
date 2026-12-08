@@ -275,6 +275,15 @@ graph, which holds no server-side conversation state.
 
 ---
 
+### Experimental local MCP adapter
+
+The orchestrator can opt in to an authenticated Streamable HTTP `/mcp` endpoint
+with one `chat` tool backed by `chat_core.application.run_chat`. It is disabled
+by default and is not publicly routed. Conversation history remains caller-owned;
+MCP does not replace A2A or the native UI. See the [adapter README](packages/chat-orchestrator/README.md#experimental-mcp-entry-point-local-only) for the contract and limits.
+
+---
+
 ## 5. Liturgy Agent
 
 **Location**: `packages/liturgy-agent/src/liturgy_agent/`
