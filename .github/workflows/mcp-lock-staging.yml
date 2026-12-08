@@ -13,10 +13,10 @@ jobs:
       - name: Resolve lock
         working-directory: packages/chat-orchestrator
         run: |
-          uv lock
+          uv lock --check
           echo 'MCP_LOCK_DIFF_START'
           git diff --no-color -- uv.lock
           echo 'MCP_LOCK_DIFF_END'
       - name: Test MCP
         working-directory: packages/chat-orchestrator
-        run: uv run --locked --extra dev pytest tests/test_mcp_entrypoint.py
+        run: uv run --python 3.12 --locked --extra dev pytest tests/test_mcp_entrypoint.py
