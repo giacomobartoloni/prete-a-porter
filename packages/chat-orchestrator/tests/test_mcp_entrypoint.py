@@ -168,12 +168,26 @@ async def test_mounted_lifespan_and_opt_in(monkeypatch):
         load_main()
     monkeypatch.setenv("ORCHESTRATOR_API_KEY", "different-key")
     enabled = load_main()
+    run = AsyncMock(return_value="Bozza dal mounted adapter")
+    monkeypatch.setattr(entry, "run_chat", run)
+    quota = AsyncMock(return_value=SimpleNamespace(ok=True))
+    monkeypatch.setattr(entry, "get_rate_limiter", AsyncMock(return_value=SimpleNamespace(check_and_increment=quota)))
     async with enabled.lifespan(enabled.app):
         async with AsyncClient(transport=ASGITransport(app=enabled.app),
                                base_url="http://127.0.0.1:8000") as http:
             listed = result(await http.post("/mcp", headers={**HEADERS, "MCP-Protocol-Version": "2025-11-25"},
                                             json=rpc("tools/list")))
             assert [tool["name"] for tool in listed["tools"]] == ["chat"]
+            # Exercise the actual parent middleware, not just the SDK sub-application.
+            params = chat_params()
+            first = await modern_request(http, "tools/call", params, request_id=2)
+            assert result(first)["structuredContent"]["message"]["content"] == "Bozza dal mounted adapter"
+            second = await modern_request(http, "tools/call", params, request_id=3)
+            assert result(second)["structuredContent"]["message"]["content"] == "Bozza dal mounted adapter"
+            assert len(first.headers.get_list("x-correlation-id")) == 1
+            assert len(second.headers.get_list("x-correlation-id")) == 1
+            assert first.headers["x-correlation-id"] != second.headers["x-correlation-id"]
+            assert run.await_count == 2
             assert (await http.get("/mcp")).status_code == 401
             assert (await http.get("/unrelated")).status_code == 404
 
