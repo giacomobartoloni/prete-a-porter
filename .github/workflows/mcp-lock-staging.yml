@@ -17,6 +17,13 @@ jobs:
           echo 'MCP_LOCK_DIFF_START'
           git diff --no-color -- uv.lock
           echo 'MCP_LOCK_DIFF_END'
+      - name: Validate opt-in overlay
+        env:
+          MCP_API_KEY: fixture-only-key-not-a-production-secret
+          A2A_BASIC_AUTH_USERNAME: fixture
+          A2A_BASIC_AUTH_PASSWORD: fixture
+        run: |
+          docker compose --env-file .env.example -f docker-compose.yml -f deploy/mcp/docker-compose.mcp.yml config --quiet
       - name: Test MCP
         working-directory: packages/chat-orchestrator
         run: uv run --python 3.12 --locked --extra dev pytest tests/test_mcp_entrypoint.py

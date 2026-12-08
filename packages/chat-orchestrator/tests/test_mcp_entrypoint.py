@@ -1,8 +1,9 @@
 """Fixture-backed MCP wire tests; no provider or specialist calls."""
 
+import asyncio
+import importlib.util
 import json
 from contextlib import asynccontextmanager
-import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -135,6 +136,7 @@ async def test_quota(client):
         assert result(response)["isError"]
         run.assert_not_awaited()
 
+
 @pytest.mark.asyncio
 async def test_mounted_lifespan_and_opt_in(monkeypatch):
     from chat_core import graph
@@ -161,6 +163,9 @@ async def test_mounted_lifespan_and_opt_in(monkeypatch):
     with pytest.raises(RuntimeError, match="MCP_API_KEY"):
         load_main()
     monkeypatch.setenv("MCP_API_KEY", KEY)
+    monkeypatch.setenv("ORCHESTRATOR_API_KEY", KEY)
+    with pytest.raises(RuntimeError, match="must differ"):
+        load_main()
     monkeypatch.setenv("ORCHESTRATOR_API_KEY", "different-key")
     enabled = load_main()
     async with enabled.lifespan(enabled.app):
@@ -171,3 +176,103 @@ async def test_mounted_lifespan_and_opt_in(monkeypatch):
             assert [tool["name"] for tool in listed["tools"]] == ["chat"]
             assert (await http.get("/mcp")).status_code == 401
             assert (await http.get("/unrelated")).status_code == 404
+
+
+async def modern_request(http, method, params=None, request_id=1):
+    params = dict(params or {})
+    params["_meta"] = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": {"name": "independent-fixture", "version": "1"},
+        **params.get("_meta", {}),
+    }
+    headers = {**HEADERS, "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method}
+    if "name" in params:
+        headers["Mcp-Name"] = params["name"]
+    return await http.post("/mcp", headers=headers, json=rpc(method, params, request_id))
+
+
+def chat_params(text="Prepara un'omelia"):
+    return {"name": "chat", "arguments": {"messages": [{"role": "user", "content": text}]}}
+
+
+@pytest.mark.asyncio
+async def test_modern_protocol_no_session(client):
+    async with client() as (http, run, quota):
+        discovery = await modern_request(http, "server/discover")
+        assert "capabilities" in result(discovery)
+        listed = await modern_request(http, "tools/list", request_id=2)
+        assert [tool["name"] for tool in result(listed)["tools"]] == ["chat"]
+        params = chat_params()
+        params["_meta"] = {"progressToken": "modern-turn"}
+        first = await modern_request(http, "tools/call", params, request_id=3)
+        assert result(first)["structuredContent"]["message"]["content"] == "Bozza di omelia"
+        assert "notifications/progress" in first.text
+        assert all("mcp-session-id" not in response.headers for response in (discovery, listed, first))
+        second = await modern_request(http, "tools/call", chat_params("Ricomincia"), request_id=4)
+        assert result(second)["structuredContent"]["message"]["content"] == "Bozza di omelia"
+        assert len(run.call_args.args[0]) == 1
+        assert run.call_args.args[0][0].content == "Ricomincia"
+        assert quota.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments", [
+    {"messages": []},
+    {"messages": [{"role": "user", "content": "x" * 16001}]},
+    {"messages": [{"role": "user" if i % 2 == 0 else "assistant", "content": "x" * 13000}
+                  for i in range(5)]},
+    {"messages": [{"role": "user" if i % 2 == 0 else "assistant", "content": "x"}
+                  for i in range(41)]},
+    {"messages": [{"role": "user", "content": "x"}], "preferences": {"system_prompt": "x"}},
+])
+async def test_bounds_and_preference_keys(client, arguments):
+    async with client() as (http, run, quota):
+        response = await modern_request(http, "tools/call", {"name": "chat", "arguments": arguments})
+        assert response.status_code in (200, 400)
+        assert '"isError":true' in response.text.replace(" ", "") or '"error":' in response.text
+        run.assert_not_awaited()
+        quota.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transport_body_limit(client):
+    async with client() as (http, run, quota):
+        response = await modern_request(http, "tools/call", chat_params("x" * 270_000))
+        assert response.status_code == 413
+        run.assert_not_awaited()
+        quota.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_admission_rejects_without_queue_and_recovers(client):
+    async with client() as (http, run, quota):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        count = 0
+
+        async def hold(*args, **kwargs):
+            nonlocal count
+            count += 1
+            if count == 2:
+                entered.set()
+            await release.wait()
+            return "Bozza"
+
+        run.side_effect = hold
+        tasks = [asyncio.create_task(modern_request(http, "tools/call", chat_params(), request_id=i))
+                 for i in (1, 2)]
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            refused = await asyncio.wait_for(
+                modern_request(http, "tools/call", chat_params(), request_id=3), timeout=5,
+            )
+            assert result(refused)["isError"]
+            assert quota.await_count == 2
+        finally:
+            release.set()
+            completed = await asyncio.gather(*tasks)
+        assert all(not result(response).get("isError", False) for response in completed)
+        recovered = await modern_request(http, "tools/call", chat_params(), request_id=4)
+        assert not result(recovered).get("isError", False)
+        assert quota.await_count == 3

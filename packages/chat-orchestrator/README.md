@@ -148,6 +148,20 @@ or expose the port publicly. Every request needs `Authorization: Bearer <key>`.
 Only loopback Host values on port 8000 and absent or same-origin HTTP Origin
 are accepted. This is a trusted local experiment, not MCP OAuth authorization.
 
+For a local Compose test, opt in explicitly using the overlay; keep the key
+in the current shell or a secret manager, not in the shared project `.env`
+(which is passed to other services). From the repository root:
+
+```bash
+export MCP_API_KEY="$(openssl rand -hex 32)"
+docker compose -f docker-compose.yml -f deploy/mcp/docker-compose.mcp.yml up --build -d chat-orchestrator
+```
+
+Connect to the loopback URL above. Stop or recreate the orchestrator using
+only the base Compose file to disable the endpoint. Do not copy the key into
+a committed client configuration. The overlay is local-only; it does not
+change any port binding, public proxy configuration or A2A release gate.
+
 Use a Streamable HTTP client supporting custom headers (e.g. MCP Inspector).
 Discover `chat` and call with:
 ```json

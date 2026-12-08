@@ -1,0 +1,7 @@
+# Local opt-in only. The base Compose file retains its loopback port binding.
+# Keep the token out of the shared .env file used by other services.
+services:
+  chat-orchestrator:
+    environment:
+      MCP_ENABLED: "true"
+      MCP_API_KEY: ${MCP_API_KEY:?Export a separate local MCP API key}
