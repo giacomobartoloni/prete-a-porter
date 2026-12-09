@@ -240,10 +240,45 @@ class EvangelizeScraper:
                 "audio_url": r.get("audio_url"),
             }
 
-        # Separate readings by book_type, preserving document order
-        plain_readings = [r for r in readings if isinstance(r, dict) and r.get("book_type") == "reading"]
-        psalm_entry   = next((r for r in readings if isinstance(r, dict) and r.get("book_type") == "psalm"), None)
-        gospel_entry  = next((r for r in readings if isinstance(r, dict) and r.get("book_type") == "gospel"), None)
+        # book_type describes the biblical book, not always its liturgical role.
+        # Evangelizo can label a responsorial canticle (e.g. the Magnificat)
+        # as a gospel or reading while supplying its responsorial chorus.
+        entries = [r for r in readings if isinstance(r, dict)]
+        psalm_entry = next((r for r in entries if r.get("book_type") == "psalm"), None)
+        if psalm_entry is None:
+            candidates = [
+                (i, r) for i, r in enumerate(entries)
+                if r.get("book_type") in ("reading", "gospel")
+                and isinstance(r.get("chorus"), str)
+                and r["chorus"].strip()
+            ]
+            if len(candidates) > 1:
+                raise ScraperError(f"Ambiguous responsorial canticle for {date_str}")
+            if candidates:
+                index, canticle = candidates[0]
+                preceding_readings = sum(
+                    r.get("book_type") == "reading" for r in entries[:index]
+                )
+                remaining_gospels = [
+                    i for i, r in enumerate(entries)
+                    if i != index and r.get("book_type") == "gospel"
+                ]
+                if (
+                    preceding_readings != 1
+                    or len(remaining_gospels) != 1
+                    or remaining_gospels[0] <= index
+                ):
+                    raise ScraperError(f"Ambiguous responsorial canticle for {date_str}")
+                psalm_entry = canticle
+
+        # A canticle must never also become a plain reading or the Gospel.
+        plain_readings = [
+            r for r in entries if r is not psalm_entry and r.get("book_type") == "reading"
+        ]
+        gospel_entry = next(
+            (r for r in entries if r is not psalm_entry and r.get("book_type") == "gospel"),
+            None,
+        )
 
         if not gospel_entry:
             raise ScraperError(f"No gospel reading found for {date_str}")
