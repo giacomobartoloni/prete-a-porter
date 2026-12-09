@@ -7,11 +7,12 @@ from typing import Annotated, Literal
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.responses import JSONResponse
 from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from chat_core.application import NO_RESPONSE, run_chat
 from chat_core.models import ChatMessage, ChatPreferences
+
 from .auth import Authority, AuthUnavailable, credential
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,8 @@ def create_server(authority: Authority) -> MCPServer:
                     raise ToolError("Credenziali non valide o scadute.")
                 if status == 429:
                     raise ToolError("Hai raggiunto il limite di messaggi. Riprova più tardi.")
+                if status != 200:
+                    raise AuthUnavailable()
                 await ctx.report_progress(0, 1, "Elaborazione della richiesta.")
                 reply = await run_chat(
                     [ChatMessage(role=item.role, content=item.content) for item in messages],

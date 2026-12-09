@@ -115,6 +115,18 @@ jobs:
           PRETE_CHAT_URL: http://127.0.0.1:8003
         run: uv run --locked pytest tests/test_mcp_mounted_http.py -v
 
+      - name: Provision isolated cross-adapter fixture account
+        working-directory: packages/prete-chat
+        run: uv run --locked python scripts/create_user.py --email cross-mcp@example.test --name "Cross MCP Fixture" --password fixture-only-password
+
+      - name: Exercise actual MCP SDK against mounted credential authority
+        working-directory: packages/prete-mcp
+        env:
+          MCP_CROSS_TEST: "true"
+          MCP_INTERNAL_KEY: fixture-service-secret-not-for-production
+          PRETE_CHAT_URL: http://127.0.0.1:8003
+        run: uv run --locked --extra dev pytest tests/test_account_integration.py -v
+
       - name: Upload test results
         uses: actions/upload-artifact@v4
         if: always()

@@ -40,9 +40,17 @@ class Authority:
                                                  json={"digest": digest, "consume": consume})
         except (httpx.HTTPError, TimeoutError):
             raise AuthUnavailable() from None
-        if response.status_code not in (200, 401, 429):
-            raise AuthUnavailable()
-        return response.status_code
+        if response.status_code == 200:
+            try:
+                payload = response.json()
+            except ValueError:
+                raise AuthUnavailable() from None
+            if not isinstance(payload, dict) or payload.get("ok") is not True:
+                raise AuthUnavailable()
+            return 200
+        if response.status_code == 401 or (consume and response.status_code == 429):
+            return response.status_code
+        raise AuthUnavailable()
 
 
 class MCPAuth:

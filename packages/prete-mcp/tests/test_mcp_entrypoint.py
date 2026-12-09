@@ -277,3 +277,35 @@ async def test_authority_transport():
     authority = Authority("http://prete-chat:8000", "service-fixture", transport=httpx.MockTransport(handler))
     assert await authority.authorize(DIGEST, consume=True) == 429
     assert len(calls) == 1
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,payload", [(200, {"ok": 1}), (200, {"unexpected": True}), (302, {}), (403, {}), (429, {})])
+async def test_invalid_authority_response_fails_closed(status, payload):
+    import httpx
+
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        return httpx.Response(status, json=payload)
+
+    authority = Authority("http://prete-chat:8000", "fixture", transport=httpx.MockTransport(handler))
+    with pytest.raises(AuthUnavailable):
+        await authority.authorize(DIGEST)
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_authority_transport_error_not_retried():
+    import httpx
+
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        raise httpx.ReadTimeout("fixture interrupted admission", request=request)
+
+    authority = Authority("http://prete-chat:8000", "fixture", transport=httpx.MockTransport(handler))
+    with pytest.raises(AuthUnavailable):
+        await authority.authorize(DIGEST, consume=True)
+    assert len(calls) == 1

@@ -24,6 +24,8 @@ def app_factory() -> FastAPI:
     secret = os.getenv("MCP_INTERNAL_KEY", "")
     if len(secret) < 32 or not secret.isascii() or any(ch.isspace() for ch in secret):
         raise config.ConfigurationError("MCP_INTERNAL_KEY must be an ASCII token of at least 32 characters")
+    if secret in {os.getenv("CHAINLIT_AUTH_SECRET"), os.getenv("ORCHESTRATOR_API_KEY")}:
+        raise config.ConfigurationError("MCP_INTERNAL_KEY must be separate from existing credentials")
     origin = os.getenv("CHAINLIT_URL", "http://localhost:3000").rstrip("/")
     parsed = urlsplit(origin)
     if (parsed.scheme != "http" or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
@@ -31,7 +33,7 @@ def app_factory() -> FastAPI:
             or origin != f"http://{parsed.netloc}"):
         raise config.ConfigurationError("MCP account management is local-only")
     engine = create_async_engine(database_url, hide_parameters=True, pool_size=2, max_overflow=0,
-                                 pool_timeout=3, connect_args={"server_settings": {"statement_timeout": "3000"}})
+                                 pool_timeout=3, connect_args={"timeout": 3, "server_settings": {"statement_timeout": "3000"}})
     store = KeyStore(engine)
 
     @asynccontextmanager

@@ -32,6 +32,9 @@ async def test_mounted_chainlit_and_personal_credentials():
             assert (await client.get("/account/api-keys")).status_code == 401
             assert (await client.post("/login", data={"username": email, "password": password})).status_code == 200
             assert (await client.get("/user")).json()["identifier"] == email
+            settings = await client.get("/project/settings")
+            assert settings.status_code == 200
+            assert "/account/api-keys" in settings.text and "Chiavi API" in settings.text
             assert (await client.get("/account/api-keys")).status_code == 200
             # The stock socket.io path still performs an Engine.IO handshake.
             socket = await client.get("/ws/socket.io/", params={"EIO": 4, "transport": "polling"})

@@ -173,4 +173,11 @@ jobs:
           proxies = [node for node in walk(host_routes[0]) if node.get("handler") == "reverse_proxy"]
           assert len(proxies) == 1
           assert proxies[0]["upstreams"] == [{"dial": "prete-chat:8000"}]
+          denied = [node for node in walk(host_routes[0]) if any(
+              set(matcher.get("path", [])) >= {"/account/api-keys*", "/internal/mcp*"}
+              for matcher in node.get("match", [])
+          )]
+          assert len(denied) == 1
+          assert any(node.get("handler") == "static_response" and str(node.get("status_code")) == "404"
+                     for node in walk(denied[0]))
           PY
