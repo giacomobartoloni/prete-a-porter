@@ -219,7 +219,7 @@ order. If the matching set exceeds the limit, lookup raises
 No document type, reference syntax or domain coverage logic is built into
 this API. It is an internal primitive, not an unrestricted public query tool.
 
-`rag/references.py` is the domain adapter: it parses canonical references,
+`rag/references.py` is the domain adapter: it validates structured logical references,
 builds the metadata predicates, validates returned locators, checks nominal
 coverage and formats source labels. It bounds Bible matches to 32 records and
 CCC matches to five. An over-limit result is an unavailable lookup, not an
@@ -227,23 +227,40 @@ absent source. A future backend must preserve these semantics and scope
 queries to the active corpus/release; this PR does not implement a new store.
 
 
-The existing `parables` and `themes` preferences may contain a supported
-single-chapter reference or one explicit parenthesized locator, such as
-`Figlio prodigo (Lc 15,11-32)` or `CCC §263`. The Homily Agent first looks up
-overlapping stored ranges by metadata, without computing an embedding, then
-adds semantic results independently. No new A2A operation or ingestion is
-required. Unsupported, ambiguous (including bare `Gn`), chapter-only or
-discontinuous locators are not guessed. References are bounded to eight
-distinct locators from the first 32 preference items. For both generation
-and refinement, explicit supported locators embedded in the existing
-`instructions` field also supply candidates, after structured preferences,
-within the same eight-locator budget and 4000-character instruction limit.
-The strict locator parser remains the final validator. Prose mentions are
-retrieval candidates, not assertions that the user requests or permits their
-use. Revision prose can therefore retrieve a source being replaced or removed;
-composition must honor the revision instructions, not cite every candidate.
-Deterministic exclusion and citation entailment are not guaranteed. No
-natural-language exclusion parser or automatic source persistence is introduced.
+### Structured source selection
+
+The optional top-level `references` request field is a bounded list of
+logical source selectors, independent of authoring preferences:
+
+```json
+[
+  {"source": "Bible", "locator": {"book": "Lc", "chapter": 15, "verse_start": 11, "verse_end": 32}},
+  {"source": "CCC", "locator": {"paragraph": 2629}}
+]
+```
+
+The shared `SourceReference` envelope contains a source identifier and scalar
+coordinates; it has no theological types or database operators. The specialist
+validates supported source IDs and exact coordinate shapes and translates them
+to the existing metadata lookup. A single verse uses equal start/end values.
+Book codes are those of the active corpus (Gen for Genesis, Gn for Jonah).
+Unsupported sources, unknown fields, invalid intervals and noninteger numeric
+coordinates are rejected before retrieval. Up to eight selectors are accepted;
+duplicates are resolved once in input order.
+
+The supervisor normalizes natural language into this typed tool argument
+during its existing tool-selection call. Prose instructions, themes, parables
+and old drafts are no longer scanned for exact locators. Those authoring
+preferences still inform composition and semantic retrieval. Existing callers
+that omit references retain semantic retrieval; no regex fallback is kept.
+
+In the caller-owned draft context, omitted/null selection during refinement
+retains a known selection, an explicit list replaces it, and an empty list
+clears it. A new generation never inherits the preceding draft's selection.
+Direct A2A calls are stateless and must send the desired list. No new checkpoint,
+database or model call is introduced. Exact lookup selection is not a whitelist
+for semantic retrieval and is distinct from model-declared used sources.
+The model must still respect removals/replacements in the final text.
 
 Legacy chunk metadata establishes nominal span coverage, not individual verse
 boundaries. Canonical labels describe the actual stored ranges. Complete
@@ -263,17 +280,10 @@ pass the same cases against the active release, rather than merely share the
 Python signature. The record limit is not a byte, scan-cost or timeout
 guarantee, and the internal lookup is not an authorization boundary.
 
-The incoming reference strings are preferences, not authenticated evidence
-of user authorship. A successful lookup proves a stored metadata match, not
-that the upstream model selected the reference intended by the user. Both
-generation and refinement forward supplied locator strings unchanged. A
-refinement must resupply still-relevant locators in structured preferences or
-instructions; the stable profile does not automatically persist themes or
-parables, and the previous draft is not scanned for locators. The caller should
-not retain obsolete structured preferences when the user changes the requested
-passage. Old locators mentioned in revision prose may still be candidates.
-Owner live refinement, replacement, removal and resume verification remains
-necessary.
+The selected locators are model/caller-provided data, not authenticated user
+intent. Successful lookup establishes a stored metadata match, not that the
+model chose the intended source or used it correctly. Live provider generation,
+refinement, replacement, removal and resume remain required qualification gates.
 
 
 ### Grounding diagnostics

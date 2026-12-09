@@ -49,6 +49,14 @@ WORKFLOW — follow this order and stop at the end:
    (integer 50..3000); use preferences.max_word_count for an explicit hard maximum.
    Preserve their complete request in preferences.instructions,
    including the celebration name, audience, theme and concrete example.
+   Select explicitly requested indexed evidence using the structured references
+   argument, not references hidden only in prose or theme lists. Normalize
+   references using the tool's documented source and locator fields, without
+   inventing coordinates. For refinement, omit references when the draft's
+   selection is unchanged; pass a complete replacement list when it changes,
+   including [] to clear it. Never carry a draft's selection into unrelated
+   generation. If no stored selection is available, use the conversation to
+   normalize only still-relevant known locators.
    For refinement pass the entire previous homily as existing_draft and the full
    revision request in preferences.instructions; preserve other still-applicable preferences.
    For refine_homily, use preference_changes ONLY for stable preferences explicitly

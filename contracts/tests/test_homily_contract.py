@@ -96,6 +96,7 @@ class TestHomilyAgentContract:
             "liturgical_data": MOCK_LITURGICAL_DATA,
             "occasion": "mass",
             "preferences": {"target_audience": "youth", "tone": "conversational", "length": "short"},
+            "references": [{"source": "CCC", "locator": {"paragraph": 2629}}],
         }, client=http_client)
 
         reply = extract_reply(data)
@@ -114,6 +115,7 @@ class TestHomilyAgentContract:
             "occasion": "mass",
             "existing_draft": "Brothers and sisters, today we reflect on faith...",
             "preferences": {"tone": "formal"},
+            "references": [],
         }, client=http_client)
 
         reply = extract_reply(data)
@@ -171,6 +173,10 @@ class TestHomilyContractDefinition:
         assert set(preferences) == {"target_audience", "tone", "length", "themes", "metaphors", "analogies", "parables", "target_word_count", "max_word_count", "instructions"}
         required = set(method["params"]["required"])
         assert "liturgical_data" in required
+        assert "references" not in required
+        selector = method["params"]["properties"]["references"]["anyOf"][0]
+        assert selector["maxItems"] == 8
+        assert set(selector["items"]["properties"]) == {"source", "locator"}
         if name != "generate":
             assert "existing_draft" in required
         data = method["returns"]["oneOf"][0]["properties"]["data"]["properties"]

@@ -16,6 +16,8 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 from langchain_core.tools import tool
 
+from prete_agent_support.references import ReferenceSelection, reference_payload
+
 from chat_core import remote_agents
 
 logger = logging.getLogger(__name__)
@@ -835,7 +837,9 @@ def _with_retrieval_evidence(result: dict, readings: dict, recovered_all: bool) 
 async def request_homily_generation(
     liturgical_data: Dict[str, Any],
     occasion: str,
-    preferences: Optional[Dict[str, Any]] = None
+    preferences: Optional[Dict[str, Any]] = None,
+    *,
+    references: ReferenceSelection | None = None,
 ) -> Dict[str, Any]:
     """
     Request homily generation from the Homily Agent.
@@ -893,6 +897,7 @@ async def request_homily_generation(
             "liturgical_data": mapped,
             "occasion": occasion,
             "preferences": preferences or {},
+            **({"references": reference_payload(references)} if references is not None else {}),
         },
         timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
     )
@@ -904,7 +909,9 @@ async def request_homily_refinement(
     liturgical_data: Dict[str, Any],
     occasion: str,
     preferences: Optional[Dict[str, Any]] = None,
-    existing_draft: Optional[str] = None
+    existing_draft: Optional[str] = None,
+    *,
+    references: ReferenceSelection | None = None,
 ) -> Dict[str, Any]:
     """
     Request refinement of an existing homily.
@@ -954,6 +961,7 @@ async def request_homily_refinement(
             "occasion": occasion,
             "preferences": preferences or {},
             "existing_draft": existing_draft,
+            **({"references": reference_payload(references)} if references is not None else {}),
         },
         timeout=float(os.getenv("HOMILY_REQUEST_TIMEOUT_SECONDS", "110")),
     )
@@ -965,7 +973,8 @@ async def request_homily_refinement(
 async def generate_homily(
     liturgical_data: str,
     occasion: str,
-    preferences: str | None = None
+    preferences: str | None = None,
+    references: ReferenceSelection | None = None,
 ) -> dict[str, Any]:
     """Generate a homily based on liturgical readings.
     
@@ -979,10 +988,17 @@ async def generate_homily(
             - target_word_count: integer 50..3000, approximate word target (overrides length)
             - max_word_count: integer 50..3000, hard maximum for the four section bodies
             - instructions: full user request including celebration, examples and revision constraints
-            - themes: list of additional themes; preserve explicitly supplied canonical references
+            - themes: list of additional pastoral themes
             - metaphors: list of metaphors to use
             - analogies: list of analogies to use
-            - parables: list of biblical parables to reference; preserve explicitly supplied canonical references in parentheses, never invent a reference
+            - parables: list of biblical or custom parables to develop
+        references: Complete selection of explicitly requested indexed sources, separate
+            from prose preferences. Normalize names and locators with the model.
+            For Bible passages use source "Bible", locator {"book":"Lc","chapter":15,
+            "verse_start":11,"verse_end":32}; repeat the verse number for a single verse.
+            Use the corpus book codes (Gen for Genesis, Gn for Jonah).
+            For numbered Catechism paragraphs use source "CCC", locator {"paragraph":2629}.
+            Do not guess missing or ambiguous coordinates. Omit if none are requested.
             
     Returns:
         Dictionary with generated homily
@@ -995,7 +1011,10 @@ async def generate_homily(
             else {}
         )
 
-        result = await request_homily_generation(lit_data, occasion, prefs)
+        result = await request_homily_generation(
+            lit_data, occasion, prefs,
+            **({"references": references} if references is not None else {}),
+        )
         return result
     except Exception as e:
         logger.error(f"Error generating homily: {e}")
@@ -1011,7 +1030,8 @@ async def refine_homily(
     occasion: str,
     preferences: str | None = None,
     existing_draft: str | None = None,
-    preference_changes: str | None = None
+    preference_changes: str | None = None,
+    references: ReferenceSelection | None = None,
 ) -> dict[str, Any]:
     """Refine an existing homily.
     
@@ -1019,8 +1039,11 @@ async def refine_homily(
         liturgical_data: JSON string with liturgical readings data
         occasion: Type of liturgical occasion
         preferences: Optional JSON string; include the full revision request in instructions.
-            Resupply still-relevant explicit canonical references in parables/themes;
-            preserve their locators, honor replacements/removals, and never invent references.
+        references: Omit or null to retain the current draft's selection. To change it,
+            provide the complete new selection, using [] to clear it. If no selection
+            was supplied in the draft context, resupply still-relevant known locators.
+            Use the same source/locator format as generate_homily: Bible book, chapter,
+            verse_start, verse_end; or CCC paragraph. Do not invent coordinates.
         preference_changes: Optional JSON object containing only stable preferences explicitly
             changed by the CURRENT user request: target_audience, tone, length,
             target_word_count or max_word_count. Omit unchanged preferences; a new
@@ -1054,7 +1077,10 @@ async def refine_homily(
                 raise ValueError("Invalid explicit preference change")
             prefs = merge_preferences(prefs, validated)
 
-        result = await request_homily_refinement(lit_data, occasion, prefs, existing_draft)
+        result = await request_homily_refinement(
+            lit_data, occasion, prefs, existing_draft,
+            **({"references": references} if references is not None else {}),
+        )
         return result
     except Exception as e:
         logger.error(f"Error refining homily: {e}")

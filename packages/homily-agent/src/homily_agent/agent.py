@@ -76,7 +76,8 @@ class HomilyAgent:
                 liturgical_data=state.liturgical_data,
                 occasion=state.occasion,
                 preferences=preferences,
-                existing_draft=state.existing_draft
+                existing_draft=state.existing_draft,
+                references=state.references,
             )
             
             logger.info(f"Homily generated successfully, sources: {sources}")
@@ -119,7 +120,8 @@ class HomilyAgent:
                     liturgical_data=state.liturgical_data,
                     occasion=state.occasion,
                     preferences=preferences,
-                    existing_draft=state.existing_draft
+                    existing_draft=state.existing_draft,
+                    references=state.references,
                 )
                 
                 return {
