@@ -110,7 +110,6 @@ class TestPasswordHashServerSide:
         email = f"google-{uuid.uuid4().hex[:8]}@example.test"
         identifier = await _provision(layer, email, "Original name", "password-test")
         before = await layer.get_user_for_auth(identifier)
-        monkeypatch.setenv("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS", email)
         monkeypatch.setattr(auth, "get_data_layer", lambda: layer)
         profile = {"id": "google-subject", "email": email.upper(), "verified_email": True, "name": "Google Name"}
         google_user = await auth.google_oauth("google", "never-persist-this-token", profile, cl.User(identifier=email))

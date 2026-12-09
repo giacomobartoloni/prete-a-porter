@@ -194,7 +194,7 @@ or rollback options and do not share or migrate account/history data.
 
 | Interface | Local URL | Runtime path | Persistence / Auth | Deployment |
 |---|---|---|---|---|
-| Chainlit / prete-chat | **https://chat.prete-a-porter.dev** (local: **http://localhost:3000**) | in-process `chat_core.application` | Chainlit password auth or invited Google login + PostgreSQL | default production stack |
+| Chainlit / prete-chat | **https://chat.prete-a-porter.dev** (local: **http://localhost:3000**) | in-process `chat_core.application` | Chainlit password auth or Google login + PostgreSQL | default production stack |
 | OpenWebUI | **http://localhost:3001** | `POST /v1/chat/completions` (SSE) | OpenWebUI-owned; runtime bearer key | `--profile dev` |
 | LibreChat | **http://localhost:3002** | `POST /v1/chat/completions` (SSE) | LibreChat + MongoDB; runtime bearer key | `--profile dev` overlay |
 | Next.js chat | **http://localhost:3003** | `WS /ws/chat/{session_id}` | NextAuth + SQLite; 30 s `ws_ticket` JWT | `--profile dev`, legacy |

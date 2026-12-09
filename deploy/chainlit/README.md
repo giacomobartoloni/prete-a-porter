@@ -114,8 +114,8 @@ as needed.
    session secret; changing POSTGRES_PASSWORD does not update an initialized role.
    New installations can generate both with `openssl rand -hex 32`.
    Confirm A2A credentials and LLM configuration. For Google login, verify both
-   credentials, the exact production callback and the explicit invitation list
-   (see below). Ensure at least one authorized account can sign in.
+   credentials, the exact production callback, and the Google-side consent
+   audience (see below). Verify a Google account can sign in.
    Provision `A2A_TLS_DIR` as described in [`../a2a-tls/README.md`](../a2a-tls/README.md);
    verify the CA and both service certificates, including the `liturgy-agent`
    and `homily-agent` DNS SANs. Keep private keys outside the repository.
@@ -207,9 +207,8 @@ curl --fail https://chat.prete-a-porter.dev/health
 ```
 
 Verify the public browser login, streaming, stop/refinement, history
-resume after restart, and user isolation. If Google is configured, verify an
-invited and an uninvited account, plus password login for an existing linked
-account. Check agent errors and unexpected quota behavior without exposing
+resume after restart, and user isolation. If Google is configured, verify first-time Google registration, repeat Google login, and password login
+for an existing linked account. Check agent errors and unexpected quota behavior without exposing
 credentials or conversation content in logs. Separately test legacy login and
 WebSocket on port 3003 in a development environment.
 
@@ -262,7 +261,6 @@ the candidate Caddyfile always routes to prete-chat.
 | `CHAINLIT_URL` | ignored `.env` | public origin: `https://chat.prete-a-porter.dev` in production, `http://localhost:3000` locally |
 | `DATABASE_URL` | Compose service environment | `postgresql+asyncpg://chainlit:…@prete-chat-db:5432/chainlit` enables persistence and login |
 | `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | ignored `.env` | optional Google OAuth Web application credentials; both required together |
-| `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS` | ignored `.env` | required with Google credentials; explicit comma-separated addresses, trimmed and lowercased before exact matching; wildcards are rejected |
 | `PRETE_CHAT_RATE_LIMIT_EXEMPT_EMAILS` | ignored `.env` | optional exact normalized email addresses exempt from this shell's message quota; invalid entries fail startup; empty means no exemptions |
 
 The default Compose service enables PostgreSQL-backed persistence and login.
@@ -276,8 +274,7 @@ runs automatically.
 ## Users
 
 Password accounts are provisioned by an operator through `scripts/create_user.py`,
-which stores a bcrypt hash in user metadata. Optional Google login lets explicitly
-invited users create their account on first sign-in. Chainlit has no separate
+which stores a bcrypt hash in user metadata. Optional Google login lets users with verified Google email addresses create their account on first sign-in. Chainlit has no separate
 registration form.
 
 The bcrypt `password_hash` is persisted server-side in user metadata. The
@@ -359,15 +356,10 @@ The agents and `/v1` API keep their existing authentication.
    `http://localhost:3000/auth/oauth/google/callback`. Set `CHAINLIT_URL` to the
    matching origin. Public deployments require HTTPS; HTTP is accepted only for
    localhost/loopback. Subpath deployment is not supported by this integration.
-3. Set both `OAUTH_GOOGLE_CLIENT_ID` and `OAUTH_GOOGLE_CLIENT_SECRET`, then set
-   `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS=don@example.com,another@example.com` in the
-   ignored `.env`. This is an operator-managed allowlist: use exact addresses,
-   with no wildcards or domain matching. Entries are trimmed and lowercased for
-   comparison. The credentials, callback origin, and non-empty allowlist must be
-   configured before starting the service; incomplete OAuth setup fails startup.
-   Leave both credentials empty for password-only operation.
-4. Recreate the default `prete-chat` service and sign in with an invited Google
-   account:
+3. Set both `OAUTH_GOOGLE_CLIENT_ID` and `OAUTH_GOOGLE_CLIENT_SECRET` in the
+   ignored `.env`. Google login requires PostgreSQL persistence and a valid
+   callback origin. Leave both credentials empty for password-only operation.
+4. Recreate the default `prete-chat` service and sign in with a Google account:
 
    ```bash
    docker compose --project-name "$COMPOSE_PROJECT_NAME" \
@@ -377,22 +369,19 @@ The agents and `/v1` API keep their existing authentication.
 
    Check `GET /auth/config` advertises `google` and that the login page offers
    Google alongside the password form.
-5. Verify an uninvited account is rejected. For an existing password account,
+5. Verify a new Google account can register. For an existing password account,
    sign in with Google, then with its original password, and reopen its history.
 
 The callback requires Google's `verified_email` boolean and stable user `id`.
-It rejects every other provider and never stores access tokens. A first allowed
+It rejects every other provider and never stores access tokens. A first Google
 login creates a user; a matching normalized email links to the existing account,
 preserving its UUID, history, quota key and server-side password hash. The stored
 Google subject must match on subsequent Google logins, including after a password
 login. Public user responses never include the password hash.
 
-The email invitation list is intentionally explicit: no wildcards, domain suffix
-matching or automatic admission of all Google accounts. Only the operator can
-change the list in `.env`. Removing an invitation blocks future Google logins;
-it does **not** revoke already issued sessions or disable a separately
-provisioned password. Rotate `CHAINLIT_AUTH_SECRET` if all sessions must be
-invalidated.
+Verified Google accounts may sign in when the Google OAuth client permits them.
+Existing deployments may remove the retired `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS`
+entry from `.env`.
 
 Google Cloud credentials, DNS and public routing are operator configuration.
 Unit tests and PostgreSQL callback tests cannot establish that a real Google

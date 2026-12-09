@@ -863,7 +863,7 @@ requires the TLS overlay and operator-provisioned certificates.
 | `app.py` | Chainlit entry point: lifecycle hooks (start/resume/message/settings/stop/logout), starters, quota, one boundary log line per turn |
 | `runner.py` | The streaming and quota seam (`application.stream_chat`, rate limiter) — the test seam |
 | `history.py` | Model-visible history: in-session accumulation and `ThreadDict` reconstruction (user/assistant text only) |
-| `auth.py` | Password auth (bcrypt off the event loop) and optional Google OAuth with verified email, explicit invitations and stable subject binding |
+| `auth.py` | Password auth (bcrypt off the event loop) and optional Google OAuth with verified email and stable subject binding |
 | `data_layer.py` | `SerializedSQLAlchemyDataLayer`: the bundled layer with statements serialized |
 | `preferences.py` / `actions.py` | Italian controls mapped to `ChatPreferences`; refinement actions composed into user turns |
 | `errors.py` / `labels.py` | Italian status text; tool-step titles |
@@ -879,14 +879,13 @@ migration runs. Deploy, upgrade and backup procedures live in
 **Configuration**: `DATABASE_URL` (`postgresql+asyncpg://…` enables persistence
 **and** login; anything else keeps POC mode), `CHAINLIT_AUTH_SECRET`,
 `CHAINLIT_URL`, `PRETE_CHAT_DB_PASSWORD`, optional `OAUTH_GOOGLE_CLIENT_ID` /
-`OAUTH_GOOGLE_CLIENT_SECRET` and `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS`,
+`OAUTH_GOOGLE_CLIENT_SECRET`,
 `RATE_LIMIT_DB_PATH` (its own SQLite), plus the shared LLM/A2A/timeout/quota
 variables. Runtime values belong in the ignored `.env`. For production, set
 `CHAINLIT_URL=https://chat.prete-a-porter.dev` and register
 `https://chat.prete-a-porter.dev/auth/oauth/google/callback` with Google. Google
-login requires both credentials and an explicit non-empty comma-separated
-allowlist; the app trims and lowercases entries and rejects wildcards. The
-operator controls this list. Chainlit is pinned exactly.
+login requires both credentials and accepts accounts with verified Google email
+addresses. Chainlit is pinned exactly.
 
 Google login setup and linking semantics live in `deploy/chainlit/README.md`
 (“Optional Google login”). Keep the same normalized email identifier for both
@@ -901,8 +900,7 @@ migrate data into Chainlit.
 
 **Rules**: do not route OpenAI clients through Chainlit, and never import
 Chainlit from the core — `application.py` is the shared execution path. Public
-DNS, Google OAuth credentials and the explicit login allowlist are operator
-configuration. Retention and acceptance of the preference controls remain
+DNS and Google OAuth credentials are operator configuration. Retention and acceptance of the preference controls remain
 owner decisions (plan §29).
 
 ---

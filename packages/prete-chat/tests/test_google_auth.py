@@ -42,7 +42,7 @@ async def authenticate(payload, provider="google"):
     )
 
 
-async def test_verified_allowlisted_google_user_has_canonical_identity(google):
+async def test_verified_google_user_has_canonical_identity(google):
     user = await authenticate(google)
     assert user is not None
     assert user.identifier == "don@example.com"
@@ -61,14 +61,13 @@ async def test_verified_allowlisted_google_user_has_canonical_identity(google):
         {"verified_email": False},
         {"verified_email": "true"},
         {"verified_email": None},
-        {"email": "uninvited@example.com"},
         {"email": ""},
         {"email": None},
         {"id": ""},
         {"id": None},
     ],
 )
-async def test_invalid_or_uninvited_identity_is_rejected(google, changes):
+async def test_invalid_identity_is_rejected(google, changes):
     assert await authenticate(google | changes) is None
 
 
@@ -76,9 +75,10 @@ async def test_other_provider_is_rejected(google):
     assert await authenticate(google, "github") is None
 
 
-async def test_no_allowlist_fails_closed(google, monkeypatch):
-    monkeypatch.delenv("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS")
-    assert await authenticate(google) is None
+async def test_google_admits_email_outside_legacy_allowlist(google):
+    user = await authenticate(google | {"email": "new@example.com"})
+    assert user is not None
+    assert user.identifier == "new@example.com"
 
 
 async def test_google_requires_persistence(google, monkeypatch):
@@ -111,10 +111,10 @@ async def test_existing_password_account_links_without_exposing_credentials(goog
 def oauth_env(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pw@db/app")
     monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "test-session-secret-" + "x" * 48)
-    monkeypatch.setenv("CHAINLIT_URL", "http://localhost:3003")
+    monkeypatch.setenv("CHAINLIT_URL", "http://localhost:3000")
     monkeypatch.setenv("OAUTH_GOOGLE_CLIENT_ID", "test-client")
     monkeypatch.setenv("OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-    monkeypatch.setenv("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS", "don@example.com")
+    monkeypatch.delenv("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS", raising=False)
 
 
 @pytest.mark.parametrize(
@@ -122,8 +122,6 @@ def oauth_env(monkeypatch):
     [
         ("OAUTH_GOOGLE_CLIENT_ID", ""),
         ("OAUTH_GOOGLE_CLIENT_SECRET", ""),
-        ("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS", ""),
-        ("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS", "*,@example.com"),
         ("DATABASE_URL", ""),
         ("CHAINLIT_URL", ""),
         ("CHAINLIT_URL", "https://app.example.com/auth"),

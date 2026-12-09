@@ -80,13 +80,6 @@ def google_oauth_enabled() -> bool:
     )
 
 
-def google_allowed_emails() -> set[str]:
-    """Return the explicit, normalized invitation list; an empty list denies all."""
-    return {
-        value.strip().lower() for value in os.getenv("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS", "").split(",") if value.strip()
-    }
-
-
 def rate_limit_exempt_emails() -> set[str]:
     """Return the normalized emails exempt from this shell's message quota."""
     return {
@@ -111,7 +104,7 @@ def validate() -> None:
     Raises:
         ConfigurationError: the database URL is malformed, persistence is
             enabled but no session secret is present, optional Google login
-            lacks its credential pair, persistence, invitations or callback
+            lacks its credential pair, persistence or callback
             origin, or the quota exemption list contains an invalid email.
     """
     if persistence_enabled() and auth_secret() is None:
@@ -132,9 +125,6 @@ def validate() -> None:
         return
     if not all(credentials) or not persistence_enabled():
         raise ConfigurationError("Google OAuth requires both client credentials and PostgreSQL persistence.")
-    allowed = google_allowed_emails()
-    if not allowed or any(not _is_explicit_email(email) for email in allowed):
-        raise ConfigurationError("PRETE_CHAT_GOOGLE_ALLOWED_EMAILS must contain explicit email addresses.")
     raw_url = os.getenv("CHAINLIT_URL") or ""
     if any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in raw_url):
         raise ConfigurationError(

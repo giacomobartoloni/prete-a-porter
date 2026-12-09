@@ -58,8 +58,7 @@ route continues to target prete-chat.
 | `DATABASE_URL` | A valid `postgresql+asyncpg://…` enables persistence **and** login; unset or the legacy `file:…` URL keeps POC mode. An explicit empty or malformed value fails at startup. |
 | `CHAINLIT_AUTH_SECRET` | signs the session cookie; at least 32 bytes and required with persistence (`openssl rand -hex 32`) |
 | `CHAINLIT_URL` | public origin for cookies and redirects (`https://chat.prete-a-porter.dev` in production; `http://localhost:3000` locally) |
-| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | optional Google login; configure both credentials and a non-empty invitation list |
-| `PRETE_CHAT_GOOGLE_ALLOWED_EMAILS` | comma-separated exact Google email allowlist; entries are trimmed and lowercased, wildcards are rejected, and an empty list admits nobody |
+| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | optional sign-in for verified Google accounts; configure both credentials |
 | `LOG_LEVEL` / `LOG_JSON_FORMAT` | honoured here (`configure_logging()` is called at startup) |
 
 ## Persistence and users
