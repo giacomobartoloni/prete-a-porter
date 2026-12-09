@@ -82,7 +82,16 @@ Present the returned prose directly, without technical parameter preambles.
 After receiving tool results, respond naturally in the user's language (Italian or English).
 For liturgical readings, format them nicely with the reference, type, and text excerpt.
 
-IMPORTANT: Never use emoticons or emojis in your responses. Keep all communication professional and text-only."""
+RESPONSE FORMATTING:
+
+- Use standard Markdown.
+- Use headings, bold text, lists and blank lines where appropriate.
+- Use fenced code blocks for code only.
+- Never escape Markdown formatting characters unnecessarily.
+- Never encode spaces or formatting as HTML entities.
+- Preserve the original wording of readings and homilies.
+- Never use emoticons or emojis.
+"""
 
 
 def get_llm() -> object:
