@@ -646,24 +646,61 @@ async def test_no_sentence_compression_retains_structurally_valid_attribution():
 
 
 @pytest.mark.parametrize(
-    "draft,themes,instructions,expected",
+    "draft,parables,themes,instructions,bible,paragraphs,declared",
     [
-        (
+        pytest.param(
             None,
+            ["Lc 15,11-32"],
             ["ritorno a Dio", "preghiera di conversione", "Avvento come cammino di ritorno"],
             "Omelia per la Messa di domenica 6 dicembre 2026 (II domenica di Avvento, anno B), "
             "rivolta ai ragazzi, di circa 300 parole. Sviluppare il tema del ritorno a Dio attraverso "
             "la preghiera. Utilizzare come parabola Lc 15,11-32 (il figlio prodigo) e come fonte "
             "teologica il CCC §2629 (la preghiera come ritorno a Dio, preghiera di conversione).",
-            2629,
+            True, (2629,), ("S1", "S2", "S3"),
+            id="generation-instructions",
         ),
-        ("Bozza precedente", [], "Elimina il riferimento al CCC §2629.", None),
-        ("Bozza precedente", ["CCC §2631"], "Sostituisci CCC §2629 con CCC §2631.", 2631),
-        ("Bozza precedente", ["CCC §2629"], "Rendi il testo più semplice.", 2629),
+        pytest.param(
+            "Bozza precedente",
+            None,
+            None,
+            "Riscrivi l'omelia per domenica 6 dicembre 2026 (II domenica di Avvento, anno B), "
+            "rivolta ai ragazzi, di circa 300 parole, rendendola più coinvolgente. Mantieni il tono "
+            "conversazionale e i destinatari (ragazzi). Usa un esempio concreto ambientato a scuola. "
+            "Mantieni entrambe le fonti precedenti: la parabola del figlio prodigo (Lc 15,11-32) "
+            "e la fonte teologica CCC §2629. Sviluppa il tema del ritorno a Dio attraverso la preghiera.",
+            True, (2629,), ("S1", "S2", "S3"),
+            id="refinement-instructions",
+        ),
+        pytest.param(
+            "Bozza precedente", ["Lc 15,11-32"], [],
+            "Elimina il riferimento al CCC §2629.",
+            True, (2629,), ("S1", "S2"),
+            id="removed-mention-is-only-a-candidate",
+        ),
+        pytest.param(
+            "Bozza precedente", ["Lc 15,11-32"], ["CCC §2631"],
+            "Sostituisci CCC §2629 con CCC §2631.",
+            True, (2631, 2629), ("S1", "S2", "S3"),
+            id="replacement-prefers-structured-locator",
+        ),
+        pytest.param(
+            "Bozza precedente", ["Lc 15,11-32"], ["CCC §2629"],
+            "Rendi il testo più semplice.",
+            True, (2629,), ("S1", "S2", "S3"),
+            id="structured-retention",
+        ),
+        pytest.param(
+            "Bozza precedente: Lc 15,11-32 e CCC §2629.", None, None,
+            "Rendi il testo più semplice.",
+            False, (), (),
+            id="no-implicit-draft-scan",
+        ),
     ],
 )
 @pytest.mark.asyncio
-async def test_instruction_reference_fallback_is_generation_only(draft, themes, instructions, expected):
+async def test_instruction_reference_candidates_in_generation_and_revision(
+    draft, parables, themes, instructions, bible, paragraphs, declared,
+):
     from homily_agent.rag.retrieval import MetadataFilter
 
     lookup_calls = []
@@ -672,7 +709,6 @@ async def test_instruction_reference_fallback_is_generation_only(draft, themes, 
         def lookup(self, filters, *, limit):
             lookup_calls.append((filters, limit))
             if MetadataFilter("source", "eq", "Bible") in filters:
-                assert limit == 32
                 return [
                     RetrievedDocument("first", "Bible", None, {
                         "source": "Bible", "abbreviation": "Lc", "chapter": 15,
@@ -683,31 +719,47 @@ async def test_instruction_reference_fallback_is_generation_only(draft, themes, 
                         "verse_start": 16, "verse_end": 32,
                     }, "b"),
                 ]
-            assert expected is not None
-            assert filters == [
-                MetadataFilter("source", "eq", "CCC"),
-                MetadataFilter("paragraph_num", "eq", expected),
-            ]
-            assert limit == 5
-            return [RetrievedDocument(
-                "paragraph", "CCC", None, {"source": "CCC", "paragraph_num": expected}, f"ccc_{expected}"
-            )]
+            for paragraph in (2629, 2631):
+                if MetadataFilter("paragraph_num", "eq", paragraph) in filters:
+                    return [RetrievedDocument(
+                        f"paragraph {paragraph}", "CCC", None,
+                        {"source": "CCC", "paragraph_num": paragraph}, f"ccc_{paragraph}",
+                    )]
+            return []
 
         def retrieve(self, query):
             return []
 
-    model = Model(response(300))
-    await HomilyGenerator(CanonicalCorpus(), llm=model).generate(
+    # The fixture selects only relevant candidate IDs. This tests the wiring
+    # and attribution boundary, not a real model's compliance with exclusions.
+    model = Model(response(300, list(declared)))
+    _, sources = await HomilyGenerator(CanonicalCorpus(), llm=model).generate(
         readings(), "mass", UserPreferences(
-            target_audience="youth", target_word_count=300, parables=["Lc 15,11-32"],
-            themes=themes, instructions=instructions,
+            target_audience="children", tone="conversational", target_word_count=300,
+            parables=parables, themes=themes, instructions=instructions,
         ), existing_draft=draft,
     )
     request = json.loads(model.requests[0][-1].content)
-    labels = ["Bible Lc 15,1-17", "Bible Lc 15,16-32"]
-    if expected is not None:
-        labels.append(f"CCC §{expected}")
+    labels = ["Bible Lc 15,1-17", "Bible Lc 15,16-32"] if bible else []
+    labels.extend(f"CCC §{paragraph}" for paragraph in paragraphs)
     assert [source["source"] for source in request["sources"]] == labels
-    assert len(lookup_calls) == (1 if expected is None else 2)
+
+    expected_calls = []
+    if bible:
+        expected_calls.append(([
+            MetadataFilter("source", "eq", "Bible"),
+            MetadataFilter("abbreviation", "eq", "Lc"),
+            MetadataFilter("chapter", "eq", 15),
+            MetadataFilter("verse_start", "lte", 32),
+            MetadataFilter("verse_end", "gte", 11),
+        ], 32))
+    expected_calls.extend(([
+        MetadataFilter("source", "eq", "CCC"),
+        MetadataFilter("paragraph_num", "eq", paragraph),
+    ], 5) for paragraph in paragraphs)
+    assert lookup_calls == expected_calls
+    assert sources == [source["source"] for source in request["sources"] if source["id"] in declared]
     assert request["preferences"]["instructions"] == instructions
+    assert request["operation"] == ("refine" if draft is not None else "generate")
+    assert request["existing_draft"] == draft
     assert len(model.requests) == 1
