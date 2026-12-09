@@ -27,7 +27,7 @@ _BOOK_NAMES = "|".join(re.escape(name) for name in sorted(_ALIASES, key=lambda n
 # Reject a supported prefix of an unsupported range, list or suffixed verse.
 _INLINE_REFERENCE = re.compile(
     rf"(?<!\w)(?:{_CCC.pattern}|(?:{_BOOK_NAMES})\s+{_VERSE_SPAN})"
-    r"(?![\w/]|\s*[-–—]|\s*[,.:;]\s*[0-9])",
+    r"(?!\w|\s*[-–—/]|\s*[,.:;]\s*[0-9])",
     re.IGNORECASE,
 )
 _MAX_REFERENCES = 8
@@ -94,7 +94,7 @@ def extract_references(
 ) -> tuple[Reference, ...]:
     """Prioritize structured locators; optionally discover explicit prose mentions.
 
-    A mention is retrieval evidence, not proof of affirmative user intent.
+    A mention is a retrieval candidate, not proof of affirmative user intent.
     """
     candidates: list[str] = []
     for value in islice(values, _MAX_ITEMS):

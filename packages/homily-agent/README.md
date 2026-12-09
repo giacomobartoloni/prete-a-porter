@@ -278,7 +278,8 @@ verification remains necessary.
 The structured `rag_retrieval`, `rag_context`, and `rag_attribution`
 messages distinguish raw/accepted vector candidates, exact lookup outcomes,
 nominal coverage actually supplied after packing, budget skips, and the final
-model-declared IDs. No query preview, source body, draft, or arbitrary model ID
+model-declared IDs. `requested_references` counts recognized locator candidates,
+not authenticated affirmative user requests. No query preview, source body, draft, or arbitrary model ID
 is emitted. A length correction receives the same bounded evidence as the
 original attempt; unknown IDs are not copied from the old draft. Returned
 labels remain structurally validated against the supplied sources, not a
