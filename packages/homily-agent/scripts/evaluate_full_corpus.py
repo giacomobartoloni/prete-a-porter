@@ -9,13 +9,11 @@ import time
 from importlib.metadata import version
 from pathlib import Path
 
-import chromadb
 import numpy as np
-from chromadb.config import Settings
 from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
 from tokenizers import Tokenizer
 
-from evaluate_retrieval import digest, inventory, load_cases, prepared_model
+from evaluate_retrieval import digest, inventory, isolated_collection, load_cases, prepared_model
 from homily_agent.rag.bible_parser import BibleParser, Chunker
 from homily_agent.rag.evaluation import evaluate, evidence_units, summarize, targets_for
 from homily_agent.rag.local_encoder import LocalEncoder
@@ -94,6 +92,11 @@ def run_profile(children, parents, matrix, encode_query, cases, capture_only):
             candidates = ranked[:cutoff]
             expanded = expand(candidates, parents)
             supplied, skipped, chars = pack_context(expanded)
+            stages = {
+                "children": [child.chunk for child in candidates],
+                "expanded": expanded,
+                "packed": supplied,
+            }
             evidence = [{"id": chunk.chunk_id, "metadata": chunk.metadata} for chunk in supplied]
             result = {
                 "children": [
@@ -106,13 +109,25 @@ def run_profile(children, parents, matrix, encode_query, cases, capture_only):
                 "expanded_count": len(expanded),
             }
             if not capture_only:
-                # The cutoff is candidate depth; all supplied parents may result
-                # from those children, including more than K distinct parents.
-                result["metrics"] = evaluate(evidence, case, cutoff=max(1, len(evidence)), retrieved_k=max(1, len(evidence)))
+                # Candidate depth and evidence count are different after expansion.
+                result["metrics"] = {}
+                for stage, chunks in stages.items():
+                    items = [{"metadata": chunk.metadata} for chunk in chunks]
+                    depth = max(1, len(items))
+                    result["metrics"][stage] = evaluate(
+                        items, case, cutoff=depth, retrieved_k=depth,
+                        measure_negative_returns=False,
+                    )
             row["cutoffs"][str(cutoff)] = result
         queries[case["id"]] = row
     summaries = {
-        str(cutoff): summarize(row["cutoffs"][str(cutoff)]["metrics"] for row in queries.values())
+        str(cutoff): {
+            stage: summarize(
+                (row["cutoffs"][str(cutoff)]["metrics"][stage] for row in queries.values()),
+                measure_negative_returns=False,
+            )
+            for stage in ("children", "expanded", "packed")
+        }
         for cutoff in (5, 10)
     } if not capture_only else {}
     return {"queries": queries, "summaries": summaries, "children": len(children), "parents": len(parents)}
@@ -120,7 +135,7 @@ def run_profile(children, parents, matrix, encode_query, cases, capture_only):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--corpus-dir", type=Path, required=True)
+    parser.add_argument("--corpus-dir", type=Path, required=True, help="Quiescent corpus snapshot")
     parser.add_argument("--bible-dir", type=Path, required=True)
     parser.add_argument("--granite-dir", type=Path, required=True)
     parser.add_argument("--profile", type=Path, required=True)
@@ -132,7 +147,15 @@ def main():
     args = parser.parse_args()
     if args.output.exists() or not (args.corpus_dir / "chroma.sqlite3").is_file() or not 1 <= args.batch_size <= 64:
         parser.error("Require a fresh output, existing corpus and batch size 1..64")
-    cases = load_cases(args.dataset, args.capture_only)
+    if args.output.resolve().is_relative_to(args.corpus_dir.resolve()):
+        parser.error("Output must be outside the input corpus")
+    dataset = args.dataset.read_bytes()
+    cases = load_cases(dataset, args.capture_only)
+    with isolated_collection(args.corpus_dir, "corpus") as collection:
+        return run(args, collection, cases, hashlib.sha256(dataset).hexdigest())
+
+
+def run(args, collection, cases, dataset_sha256):
     profile = json.loads(args.profile.read_text(encoding="utf-8"))
     pinned_profile = json.loads(Path(__file__).with_name("granite_fp32_profile.json").read_text(encoding="utf-8"))
     if (
@@ -144,8 +167,6 @@ def main():
     ):
         raise ValueError("Require the previously tested Granite FP32 revision/artifact")
     minilm_artifacts = prepared_model()
-    client = chromadb.PersistentClient(path=str(args.corpus_dir), settings=Settings(anonymized_telemetry=False))
-    collection = client.get_collection("corpus", embedding_function=None)
     if (collection.metadata or {}).get("hnsw:space") != "cosine":
         raise ValueError("Expected a cosine collection")
     corpus, legacy_units = inventory(collection)
@@ -160,6 +181,17 @@ def main():
     mini_tokenizer = Tokenizer.from_file(str(mini.DOWNLOAD_PATH / mini.EXTRACTED_FOLDER_NAME / "tokenizer.json"))
     mini_tokenizer.no_truncation()
     mini_tokenizer.no_padding()
+
+    query_tokens = {}
+    for case in cases:
+        query = case["query"]
+        counts = {
+            "minilm": len(mini_tokenizer.encode(query).ids),
+            "granite": len(granite.tokenizer(granite.query_prefix + query, truncation=False)["input_ids"]),
+        }
+        if counts["minilm"] > 256 or counts["granite"] > granite.max_length:
+            raise ValueError(f"Query {case['id']} exceeds an encoder token limit")
+        query_tokens[case["id"]] = counts
 
     def lengths(chunk):
         text = embedding_text(chunk, True)
@@ -218,12 +250,14 @@ def main():
     ):
         raise RuntimeError("Legacy corpus, vectors or artifacts changed during evaluation")
     report = {
-        "schema": 1, "kind": "uniform_exact_cosine", "capture_only": args.capture_only,
+        "schema": 2, "kind": "uniform_exact_cosine", "capture_only": args.capture_only,
         "corpus": corpus,
         "legacy_vector_sha256": hashlib.sha256(legacy_vectors.tobytes()).hexdigest(),
         "legacy_parity_probes": parity_probes,
         "legacy_nominal_units_without_actual_source": len(legacy_units - actual_units),
-        "dataset_sha256": hashlib.sha256(args.dataset.read_bytes()).hexdigest(),
+        "dataset_sha256": dataset_sha256,
+        "query_tokens": query_tokens,
+        "query_token_limits": {"minilm": 256, "granite": granite.max_length},
         "child_layout_sha256": digest([(child.chunk.chunk_id, child.parent_ids, digest(child.chunk.content)) for child in children]),
         "child_tokens": args.child_tokens, "parent_verses": 8, "overlap_verses": 2,
         "oversized_children": sum(max(size) > args.child_tokens for size in sizes),
@@ -237,7 +271,9 @@ def main():
         "batch_size": args.batch_size,
         "profiles": profiles,
         "notes": [
-            "Unthresholded exact cosine, not runtime ANN or a serving-model decision.",
+            "Unthresholded exact cosine: abstention is not measured; no runtime ANN or serving-model decision.",
+            "Child CCC coverage denotes paragraph identity, not full paragraph text; expanded and packed stages measure parents.",
+            "Query lengths include special tokens; over-limit queries are rejected before encoding.",
             "All B/C/D use identical child boundaries, sized conservatively with both enriched tokenizers.",
             "Complete parents packed under existing limits; legacy range metadata can include absent verses.",
             "Three stored-vector parity probes are sampled checks, not exhaustive encoder parity.",

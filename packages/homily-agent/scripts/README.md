@@ -1,16 +1,19 @@
 # Retrieval evaluation
 
 This offline baseline harness does not change serving behavior or ingest data.
-Run in the Homily Agent's locked environment, with the existing corpus and
-already extracted Chroma MiniLM CPU model cache. Stop ingestion/cache changes
-for the duration. Use a disposable copy if filesystem immutability matters:
-Chroma may perform internal housekeeping even when only read APIs are used.
+Run in the Homily Agent's locked environment with a quiescent corpus snapshot
+and the already extracted Chroma MiniLM CPU model cache. Never use a live
+production volume. Stop ingestion before taking a consistent filesystem copy
+(including SQLite sidecar files); keep that snapshot and the cache stable.
+Both drivers open a disposable temporary copy, with schema migrations in
+validate-only mode. Allow disk space for the copy; Chroma may still perform
+internal housekeeping there. The input snapshot is never opened by Chroma.
 
 From `packages/homily-agent`:
 
 ```sh
 uv run --locked python scripts/evaluate_retrieval.py \
-  --corpus-dir data/chroma_db \
+  --corpus-dir /path/to/offline-corpus-snapshot \
   --dataset scripts/retrieval_pilot.json \
   --capture-only --top-k 10 --output /tmp/rag-baseline.json
 ```
@@ -49,7 +52,7 @@ manifest. Official encoder parity and dependency resolution still need review.
 
 ```sh
 python scripts/evaluate_full_corpus.py \
-  --corpus-dir data/chroma_db \
+  --corpus-dir /path/to/offline-corpus-snapshot \
   --bible-dir ../../support/bibbia2008/bcei2008 \
   --granite-dir /path/to/prepared-granite \
   --profile scripts/granite_fp32_profile.json \
@@ -66,7 +69,13 @@ An oversized single verse is retained but encoding refuses any child above
 an actual model limit. Parents are expanded in child rank order, deduplicated
 and packed whole within the current context budget. No new index is written;
 exact matrices are held in memory. Scores are not thresholded and are not
-comparable as confidence across models. A graded held-out dataset and the
+comparable as confidence across models. Report schema 2 separates child,
+expanded-parent and packed-evidence coverage and reciprocal rank. Child CCC
+coverage is a paragraph-identity hit, not evidence that the whole paragraph
+was retrieved. Negative-return metrics are null because abstention cannot be
+measured with unthresholded ranking. Query token counts include special
+tokens; over-limit queries fail before encoding. The dataset hash identifies
+the bytes actually parsed. A graded held-out dataset and the
 owner's actual full run remain required. Do not activate a serving profile
 or change database storage from this experiment.
 
