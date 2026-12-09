@@ -284,3 +284,30 @@ The selected locators are model/caller-provided data, not authenticated user
 intent. Successful lookup establishes a stored metadata match, not that the
 model chose the intended source or used it correctly. Live provider generation,
 refinement, replacement, removal and resume remain required qualification gates.
+
+
+### Grounding diagnostics
+
+The structured `rag_retrieval`, `rag_context`, and `rag_attribution`
+messages distinguish raw/accepted vector candidates, exact lookup outcomes,
+nominal coverage actually supplied after packing, budget skips, and the final
+model-declared IDs. `requested_references` counts recognized locator candidates,
+not authenticated affirmative user requests. No query preview, source body, draft, or arbitrary model ID
+is emitted. A length correction receives the same bounded evidence as the
+original attempt; unknown IDs are not copied from the old draft. Returned
+labels remain structurally validated against the supplied sources, not a
+claim that a theological assertion is entailed or pastorally correct.
+
+Metadata lookup result-limit overflow is recorded separately from absent
+references and backend unavailability; it never counts as a missing source.
+The generic lookup contains no canonical coverage policy. That policy lives
+in the resolver and is reused when measuring the supplied context.
+
+The final editorial sentence-fitting step may remove sentences after the
+model has declared its source IDs. Because the current output schema does not
+map claims to individual sources, successful deterministic compression
+withholds all of that attempt's declared source IDs and records only their
+count. An unchanged draft retains structurally valid declarations. This
+conservative policy can omit sources that remain relevant; it does not
+establish entailment or mean that retrieval returned no evidence. No extra
+model call or per-sentence attribution schema is introduced.
