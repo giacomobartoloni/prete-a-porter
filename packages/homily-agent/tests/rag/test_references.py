@@ -124,6 +124,7 @@ def test_resolver_propagates_overflow_without_claiming_missing():
     with pytest.raises(LookupLimitExceeded):
         resolve_reference(Store(), CatechismReference(263))
 
+
 def test_inline_references_reuse_the_canonical_grammar_and_deduplicate():
     assert extract_references(
         ["Lc 15,11-32"],
@@ -140,7 +141,8 @@ def test_inline_references_reuse_the_canonical_grammar_and_deduplicate():
 @pytest.mark.parametrize(
     "locator",
     ["Gn 1,1", "Lc 15", "Lc 15,0", "Lc 15,32-11", "Lc 15,1-16,3",
-     "Lc 15,1.3", "Lc 15,1a", "Lc 15,1-", "CCC 1-3", "CCC 0", "CCC 2629a", "XCCC 263"],
+     "Lc 15,1.3", "Lc 15,1a", "Lc 15,1-", "CCC 1-3", "CCC 0", "CCC 2629a", "XCCC 263",
+     "CCC 2629 / 2631", "Lc 15,1 / 3"],
 )
 def test_inline_references_do_not_guess_unsupported_prefixes(locator):
     assert extract_references([], instructions=f"Considera {locator}.") == ()
@@ -153,4 +155,3 @@ def test_inline_references_share_the_existing_budget():
     ) == tuple(CatechismReference(n) for n in [*range(1, 8), 2629])
     assert extract_references([], instructions="x" * 4000 + " CCC 2629") == ()
     assert extract_references([], instructions="x" * 1500 + " CCC 2629.") == (CatechismReference(2629),)
-

@@ -547,14 +547,17 @@ async def test_lookup_overflow_does_not_remove_semantic_fallback():
     )
     assert sources == ["CCC §2447"]
 
+
 @pytest.mark.parametrize(
     "draft,themes,instructions,expected",
     [
         (
             None,
             ["ritorno a Dio", "preghiera di conversione", "Avvento come cammino di ritorno"],
-            "Utilizzare come parabola Lc 15,11-32 (il figlio prodigo) "
-            "e come fonte teologica il CCC §2629 (la preghiera come ritorno a Dio).",
+            "Omelia per la Messa di domenica 6 dicembre 2026 (II domenica di Avvento, anno B), "
+            "rivolta ai ragazzi, di circa 300 parole. Sviluppare il tema del ritorno a Dio attraverso "
+            "la preghiera. Utilizzare come parabola Lc 15,11-32 (il figlio prodigo) e come fonte "
+            "teologica il CCC §2629 (la preghiera come ritorno a Dio, preghiera di conversione).",
             2629,
         ),
         ("Bozza precedente", [], "Elimina il riferimento al CCC §2629.", None),
@@ -566,8 +569,11 @@ async def test_lookup_overflow_does_not_remove_semantic_fallback():
 async def test_instruction_reference_fallback_is_generation_only(draft, themes, instructions, expected):
     from homily_agent.rag.retrieval import MetadataFilter
 
+    lookup_calls = []
+
     class CanonicalCorpus:
         def lookup(self, filters, *, limit):
+            lookup_calls.append((filters, limit))
             if MetadataFilter("source", "eq", "Bible") in filters:
                 assert limit == 32
                 return [
@@ -605,6 +611,6 @@ async def test_instruction_reference_fallback_is_generation_only(draft, themes, 
     if expected is not None:
         labels.append(f"CCC §{expected}")
     assert [source["source"] for source in request["sources"]] == labels
+    assert len(lookup_calls) == (1 if expected is None else 2)
     assert request["preferences"]["instructions"] == instructions
     assert len(model.requests) == 1
-
