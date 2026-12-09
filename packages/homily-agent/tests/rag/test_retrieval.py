@@ -219,11 +219,15 @@ def test_metadata_scalar_semantics(scalar_documents, operator, value, expected):
     assert [doc.chunk_id for doc in result] == expected
 
 
-def test_retrieval_debug_log_does_not_contain_query(service, caplog):
+def test_retrieval_log_reports_counts_without_query(service, caplog):
     import logging
 
     service.add_documents(["fixture"], ["fixture"])
     caplog.set_level(logging.DEBUG, logger=retrieval.__name__)
     service.retrieve("PRIVATE_QUERY_SENTINEL")
-    assert "Retrieved 1 documents" in caplog.text
+    records = [record for record in caplog.records if record.name == retrieval.__name__]
+    events = [record for record in records if record.getMessage().startswith("rag_retrieval ")]
+    assert len(events) == 1
+    assert events[0].levelno == logging.INFO
+    assert "raw=1 accepted=1 invalid_distances=0" in events[0].getMessage()
     assert "PRIVATE_QUERY_SENTINEL" not in caplog.text
