@@ -16,7 +16,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
-from starlette.routing import Route
 
 from .api.v1 import router as openai_router
 from .error_handlers import register_exception_handlers
@@ -25,33 +24,12 @@ from .routes import chat_websocket, correlation_id_middleware, health
 
 logger = logging.getLogger(__name__)
 
-# Disabled by default; no MCP SDK initialization on the existing path.
-mcp_server = None
-mcp_route = None
-if os.getenv("MCP_ENABLED", "false").lower() == "true":
-    from .mcp_entrypoint import LocalMCPAuth, create_server
-
-    mcp_key = os.getenv("MCP_API_KEY", "")
-    if len(mcp_key) < 32 or not mcp_key.isascii() or any(ch.isspace() for ch in mcp_key):
-        raise RuntimeError("MCP_API_KEY must be an ASCII token of at least 32 characters")
-    if mcp_key == os.getenv("ORCHESTRATOR_API_KEY"):
-        raise RuntimeError("MCP_API_KEY must differ from ORCHESTRATOR_API_KEY")
-    mcp_server = create_server()
-    mcp_app = mcp_server.streamable_http_app(
-        stateless_http=True, json_response=False, max_request_body_size=262_144,
-    )
-    mcp_route = Route("/mcp", endpoint=LocalMCPAuth(mcp_app, mcp_key), methods=["GET", "POST", "DELETE"])
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan: build the graph on startup."""
     await get_graph()
-    if mcp_server is None:
-        yield
-    else:
-        async with mcp_server.session_manager.run():
-            yield
+    yield
 
 
 limiter = Limiter(key_func=get_remote_address)
@@ -72,8 +50,6 @@ app.add_middleware(
 app.middleware("http")(correlation_id_middleware)
 
 app.include_router(openai_router)
-if mcp_route is not None:
-    app.router.routes.append(mcp_route)
 
 # Rate limit health endpoint
 @app.get("/health")

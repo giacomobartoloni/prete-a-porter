@@ -1,19 +1,20 @@
 """Fixture-backed MCP wire tests; no provider or specialist calls."""
 
 import asyncio
-import importlib.util
 import json
 from contextlib import asynccontextmanager
-from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from chat_orchestrator import mcp_entrypoint as entry
+from prete_mcp import server as entry
+from prete_mcp.auth import Authority, AuthUnavailable, MCPAuth
+from prete_mcp.main import create_app
+import hashlib
 
-KEY = "test-key-not-a-production-secret-123456"
+KEY = "pap_mcp_" + "A" * 43
+DIGEST = hashlib.sha256(KEY.encode()).hexdigest()
 HEADERS = {"Authorization": f"Bearer {KEY}", "Accept": "application/json, text/event-stream"}
 
 
@@ -33,17 +34,20 @@ def result(response):
 def client(monkeypatch):
     @asynccontextmanager
     async def open_client():
-        server = entry.create_server()
-        app = entry.LocalMCPAuth(
-            server.streamable_http_app(stateless_http=True, json_response=False, max_request_body_size=262_144),
-            KEY,
-        )
+        authority = Authority("http://prete-chat:8000", "fixture")
+        quota = AsyncMock(return_value=200)
+        async def authorize(digest, *, consume=False):
+            if consume:
+                return await quota(digest)
+            return 200 if digest == DIGEST else 401
+        monkeypatch.setattr(authority, "authorize", authorize)
+        server = entry.create_server(authority)
+        app = MCPAuth(server.streamable_http_app(stateless_http=True, json_response=False,
+                                                  max_request_body_size=262_144), authority)
         run = AsyncMock(return_value="Bozza di omelia")
-        quota = AsyncMock(return_value=SimpleNamespace(ok=True))
         monkeypatch.setattr(entry, "run_chat", run)
-        monkeypatch.setattr(entry, "get_rate_limiter", AsyncMock(return_value=SimpleNamespace(check_and_increment=quota)))
         async with server.session_manager.run():
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8000") as http:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8004") as http:
                 yield http, run, quota
     return open_client
 
@@ -78,7 +82,7 @@ async def test_discovery_and_turn(client):
         run.assert_awaited_once()
         assert [message.role for message in run.call_args.args[0]] == ["user", "assistant", "user"]
         assert run.call_args.kwargs["preferences"].target_audience == "youth"
-        quota.assert_awaited_once_with(entry.QUOTA_KEY)
+        quota.assert_awaited_once_with(DIGEST)
 
 
 @pytest.mark.asyncio
@@ -128,7 +132,7 @@ async def test_errors_are_sanitized(client, failure):
 @pytest.mark.asyncio
 async def test_quota(client):
     async with client() as (http, run, quota):
-        quota.return_value = SimpleNamespace(ok=False)
+        quota.return_value = 429
         response = await http.post("/mcp", headers={**HEADERS, "MCP-Protocol-Version": "2025-11-25"},
                                    json=rpc("tools/call", {"name": "chat", "arguments": {
                                        "messages": [{"role": "user", "content": "Prepara un'omelia"}],
@@ -138,58 +142,15 @@ async def test_quota(client):
 
 
 @pytest.mark.asyncio
-async def test_mounted_lifespan_and_opt_in(monkeypatch):
-    from chat_core import graph
-
-    monkeypatch.setattr(graph, "get_graph", AsyncMock())
-    path = Path(entry.__file__).with_name("main.py")
-
-    def load_main():
-        spec = importlib.util.spec_from_file_location("chat_orchestrator._mcp_test_main", path)
-        assert spec and spec.loader
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-    monkeypatch.delenv("MCP_ENABLED", raising=False)
-    disabled = load_main()
-    async with disabled.lifespan(disabled.app):
-        async with AsyncClient(transport=ASGITransport(app=disabled.app),
-                               base_url="http://127.0.0.1:8000") as http:
-            assert (await http.post("/mcp", headers=HEADERS, json=rpc("tools/list"))).status_code == 404
-
-    monkeypatch.setenv("MCP_ENABLED", "true")
-    monkeypatch.delenv("MCP_API_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="MCP_API_KEY"):
-        load_main()
-    monkeypatch.setenv("MCP_API_KEY", KEY)
-    monkeypatch.setenv("ORCHESTRATOR_API_KEY", KEY)
-    with pytest.raises(RuntimeError, match="must differ"):
-        load_main()
-    monkeypatch.setenv("ORCHESTRATOR_API_KEY", "different-key")
-    enabled = load_main()
-    run = AsyncMock(return_value="Bozza dal mounted adapter")
-    monkeypatch.setattr(entry, "run_chat", run)
-    quota = AsyncMock(return_value=SimpleNamespace(ok=True))
-    monkeypatch.setattr(entry, "get_rate_limiter", AsyncMock(return_value=SimpleNamespace(check_and_increment=quota)))
-    async with enabled.lifespan(enabled.app):
-        async with AsyncClient(transport=ASGITransport(app=enabled.app),
-                               base_url="http://127.0.0.1:8000") as http:
-            listed = result(await http.post("/mcp", headers={**HEADERS, "MCP-Protocol-Version": "2025-11-25"},
-                                            json=rpc("tools/list")))
-            assert [tool["name"] for tool in listed["tools"]] == ["chat"]
-            # Exercise the actual parent middleware, not just the SDK sub-application.
-            params = chat_params()
-            first = await modern_request(http, "tools/call", params, request_id=2)
-            assert result(first)["structuredContent"]["message"]["content"] == "Bozza dal mounted adapter"
-            second = await modern_request(http, "tools/call", params, request_id=3)
-            assert result(second)["structuredContent"]["message"]["content"] == "Bozza dal mounted adapter"
-            assert len(first.headers.get_list("x-correlation-id")) == 1
-            assert len(second.headers.get_list("x-correlation-id")) == 1
-            assert first.headers["x-correlation-id"] != second.headers["x-correlation-id"]
-            assert run.await_count == 2
+async def test_standalone_lifespan_and_fail_closed(monkeypatch):
+    authority = Authority("http://prete-chat:8000", "fixture")
+    monkeypatch.setattr(authority, "authorize", AsyncMock(side_effect=AuthUnavailable))
+    app = create_app(authority)
+    async with app.app.router.lifespan_context(app.app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8004") as http:
+            assert (await http.get("/health")).status_code == 200
+            assert (await modern_request(http, "tools/list")).status_code == 503
             assert (await http.get("/mcp")).status_code == 401
-            assert (await http.get("/unrelated")).status_code == 404
 
 
 async def modern_request(http, method, params=None, request_id=1):
@@ -290,3 +251,29 @@ async def test_admission_rejects_without_queue_and_recovers(client):
         recovered = await modern_request(http, "tools/call", chat_params(), request_id=4)
         assert not result(recovered).get("isError", False)
         assert quota.await_count == 3
+
+@pytest.mark.asyncio
+async def test_revocation_between_discovery_and_admission(client):
+    async with client() as (http, run, quota):
+        assert result(await modern_request(http, "tools/list"))["tools"]
+        quota.return_value = 401
+        assert result(await modern_request(http, "tools/call", chat_params()))["isError"]
+        run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_authority_transport():
+    import httpx
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        assert request.url.path == "/internal/mcp/authorize"
+        assert request.headers["authorization"] == "Bearer service-fixture"
+        assert json.loads(request.content) == {"digest": DIGEST, "consume": True}
+        assert KEY.encode() not in request.content
+        return httpx.Response(429)
+
+    authority = Authority("http://prete-chat:8000", "service-fixture", transport=httpx.MockTransport(handler))
+    assert await authority.authorize(DIGEST, consume=True) == 429
+    assert len(calls) == 1

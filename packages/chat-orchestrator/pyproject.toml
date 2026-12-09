@@ -18,7 +18,6 @@ dependencies = [
     "prete-agent-support",
     "pyjwt>=2.8.0",
     "slowapi>=0.1.9",
-    "mcp==2.3.0",
 ]
 
 [tool.uv.sources]

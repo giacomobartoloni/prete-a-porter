@@ -1,25 +1,21 @@
-"""Opt-in local MCP transport over the existing chat application boundary."""
+"""MCP tool and transport-independent input/output contract."""
 
 import asyncio
 import logging
-import secrets
 from typing import Annotated, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.requests import Request
 
 from chat_core.application import NO_RESPONSE, run_chat
 from chat_core.models import ChatMessage, ChatPreferences
-from chat_core.rate_limiter import get_rate_limiter
+from .auth import Authority, AuthUnavailable, credential
 
 logger = logging.getLogger(__name__)
 MAX_HISTORY_CHARACTERS = 64_000
-LOCAL_HOSTS = frozenset({"localhost:8000", "127.0.0.1:8000", "[::1]:8000"})
-QUOTA_KEY = "mcp:local"
 
 
 class HistoryMessage(BaseModel):
@@ -54,7 +50,7 @@ def validate_history(messages: list[HistoryMessage]) -> None:
         raise ToolError("Conversation history is too large.")
 
 
-def create_server() -> MCPServer:
+def create_server(authority: Authority) -> MCPServer:
     """Register one stateless conversation tool; do not expose specialist tools."""
     server = MCPServer(
         "prete-a-porter",
@@ -67,6 +63,10 @@ def create_server() -> MCPServer:
         subscriptions=False,
     )
     slots = asyncio.Semaphore(2)
+
+    @server.custom_route("/health", methods=["GET"])
+    async def health(request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok", "service": "prete-mcp"})
 
     @server.tool(structured_output=True)
     async def chat(
@@ -85,9 +85,13 @@ def create_server() -> MCPServer:
             raise ToolError("Il servizio è occupato. Riprova più tardi.")
         async with slots:
             try:
-                limiter = await get_rate_limiter()
-                quota = await limiter.check_and_increment(QUOTA_KEY)
-                if not quota.ok:
+                digest = credential.get()
+                if digest is None:
+                    raise ToolError("Credenziali non valide o mancanti.")
+                status = await authority.authorize(digest, consume=True)
+                if status == 401:
+                    raise ToolError("Credenziali non valide o scadute.")
+                if status == 429:
                     raise ToolError("Hai raggiunto il limite di messaggi. Riprova più tardi.")
                 await ctx.report_progress(0, 1, "Elaborazione della richiesta.")
                 reply = await run_chat(
@@ -98,6 +102,8 @@ def create_server() -> MCPServer:
                     raise ToolError("Non è stata generata una risposta.")
                 await ctx.report_progress(1, 1, "Risposta completata.")
                 return ChatReply(message=ReplyMessage(content=reply))
+            except AuthUnavailable:
+                raise ToolError("Autenticazione temporaneamente non disponibile.") from None
             except ToolError:
                 raise
             except TimeoutError:
@@ -108,32 +114,3 @@ def create_server() -> MCPServer:
                 raise ToolError("Si è verificato un errore nel generare la risposta.") from None
 
     return server
-
-
-class LocalMCPAuth:
-    """Protect every MCP method, including discovery, independently of /v1."""
-
-    def __init__(self, app: ASGIApp, key: str) -> None:
-        self.app = app
-        self.key = key.encode()
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        headers = Headers(scope=scope)
-        hosts = headers.getlist("host")
-        origins = headers.getlist("origin")
-        if (
-            len(hosts) != 1
-            or hosts[0] not in LOCAL_HOSTS
-            or (origins and origins != [f"http://{hosts[0]}"])
-        ):
-            await JSONResponse({"error": "Invalid Host or Origin"}, status_code=403)(scope, receive, send)
-            return
-        auth = headers.getlist("authorization")
-        if len(auth) != 1 or not secrets.compare_digest(auth[0].encode(), b"Bearer " + self.key):
-            await JSONResponse(
-                {"error": "Unauthorized"},
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
-            )(scope, receive, send)
-            return
-        await self.app(scope, receive, send)
