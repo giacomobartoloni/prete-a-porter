@@ -203,3 +203,84 @@ and JSON object mode: two complete browser workflows measured499→220 and503→
 body words after reload. This profile takes longer and one isolated generation
 still exhausted8192 tokens. Treat these as scenario measurements; select supported
 budgets and verify complete workflows for another deployment or model.
+
+
+### Metadata-based retrieval and reference resolution
+
+The storage-level `RetrievalService.lookup(filters, limit=...)` accepts
+immutable, backend-neutral `MetadataFilter(field, operator, value)`
+predicates. It supports AND-only scalar equality and numeric inclusive bounds
+(`eq`, `lte`, `gte`). One to 16 predicates and an explicit limit of 1 to 100
+are required. The Chroma adapter translates predicates to native metadata
+filters; it reads an existing collection without initializing an encoder.
+Exact results have stable chunk IDs, no cosine score, and deterministic ID
+order. If the matching set exceeds the limit, lookup raises
+`LookupLimitExceeded` rather than returning an arbitrary partial set.
+No document type, reference syntax or domain coverage logic is built into
+this API. It is an internal primitive, not an unrestricted public query tool.
+
+`rag/references.py` is the domain adapter: it validates structured logical references,
+builds the metadata predicates, validates returned locators, checks nominal
+coverage and formats source labels. It bounds Bible matches to 32 records and
+CCC matches to five. An over-limit result is an unavailable lookup, not an
+absent source. A future backend must preserve these semantics and scope
+queries to the active corpus/release; this PR does not implement a new store.
+
+
+### Structured source selection
+
+The optional top-level `references` request field is a bounded list of
+logical source selectors, independent of authoring preferences:
+
+```json
+[
+  {"source": "Bible", "locator": {"book": "Lc", "chapter": 15, "verse_start": 11, "verse_end": 32}},
+  {"source": "CCC", "locator": {"paragraph": 2629}}
+]
+```
+
+The shared `SourceReference` envelope contains a source identifier and scalar
+coordinates; it has no theological types or database operators. The specialist
+validates supported source IDs and exact coordinate shapes and translates them
+to the existing metadata lookup. A single verse uses equal start/end values.
+Book codes are those of the active corpus (Gen for Genesis, Gn for Jonah).
+Unsupported sources, unknown fields, invalid intervals and noninteger numeric
+coordinates are rejected before retrieval. Up to eight selectors are accepted;
+duplicates are resolved once in input order.
+
+The supervisor normalizes natural language into this typed tool argument
+during its existing tool-selection call. Prose instructions, themes, parables
+and old drafts are no longer scanned for exact locators. Those authoring
+preferences still inform composition and semantic retrieval. Existing callers
+that omit references retain semantic retrieval; no regex fallback is kept.
+
+In the caller-owned draft context, omitted/null selection during refinement
+retains a known selection, an explicit list replaces it, and an empty list
+clears it. A new generation never inherits the preceding draft's selection.
+Direct A2A calls are stateless and must send the desired list. No new checkpoint,
+database or model call is introduced. Exact lookup selection is not a whitelist
+for semantic retrieval and is distinct from model-declared used sources.
+The model must still respect removals/replacements in the final text.
+
+Legacy chunk metadata establishes nominal span coverage, not individual verse
+boundaries. Canonical labels describe the actual stored ranges. Complete
+canonical bodies that fit the existing context budget are supplied first;
+oversized canonical bodies are skipped rather than mislabeled after
+truncation. Existing generic text retains bounded excerpts. A lookup or
+semantic failure does not invalidate evidence obtained by the other path.
+The public sources list remains model-declared attribution to supplied
+evidence, not a guarantee of theological correctness.
+
+#### Lookup semantics and verification
+
+Positive predicates exclude missing metadata fields. Integers and floats
+compare numerically; boolean and string values remain distinct. The real
+Chroma fixtures exercise these semantics; a future PostgreSQL adapter must
+pass the same cases against the active release, rather than merely share the
+Python signature. The record limit is not a byte, scan-cost or timeout
+guarantee, and the internal lookup is not an authorization boundary.
+
+The selected locators are model/caller-provided data, not authenticated user
+intent. Successful lookup establishes a stored metadata match, not that the
+model chose the intended source or used it correctly. Live provider generation,
+refinement, replacement, removal and resume remain required qualification gates.

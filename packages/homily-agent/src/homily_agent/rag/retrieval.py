@@ -1,12 +1,14 @@
 """
-Retrieval service for querying the theological knowledge base.
+Document retrieval and local corpus storage.
 """
 
 import logging
 import math
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 logger = logging.getLogger(__name__)
 
@@ -28,18 +30,50 @@ class RetrievedDocument:
     Attributes:
         content: The text content of the document
         source: Source of the document (file name or source name)
-        score: Similarity score (0-1, higher is better)
+        score: Cosine similarity for semantic results; None for deterministic matches
         metadata: Additional metadata about the document
+        chunk_id: Stable stored ID when available
     """
     content: str
     source: str
-    score: float
+    score: float | None
     metadata: dict
+    chunk_id: str | None = None
+
+
+@dataclass(frozen=True)
+class MetadataFilter:
+    """One validated, backend-neutral scalar metadata predicate."""
+
+    field: str
+    operator: Literal["eq", "lte", "gte"]
+    value: str | int | float | bool
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.field, str)
+            or not self.field
+            or self.field != self.field.strip()
+            or self.field.startswith("$")
+        ):
+            raise ValueError("Invalid metadata field")
+        if self.operator not in ("eq", "lte", "gte"):
+            raise ValueError("Unsupported metadata operator")
+        if type(self.value) not in (str, int, float, bool):
+            raise ValueError("Metadata filter requires a scalar value")
+        if isinstance(self.value, float) and not math.isfinite(self.value):
+            raise ValueError("Metadata filter requires a finite value")
+        if self.operator != "eq" and type(self.value) not in (int, float):
+            raise ValueError("Range filters require numeric values")
+
+
+class LookupLimitExceeded(ValueError):
+    """The complete result set exceeds the requested lookup bound."""
 
 
 class RetrievalService:
     """
-    Service for retrieving relevant documents from the theological knowledge base.
+    Service for retrieving documents from a local corpus.
 
     Uses ChromaDB for vector storage and similarity search.
 
@@ -73,8 +107,8 @@ class RetrievalService:
         self.client = None
         self.collection = None
 
-    def _ensure_initialized(self) -> None:
-        """Ensure the ChromaDB client and collection are initialized."""
+    def _ensure_client(self) -> None:
+        """Initialize storage independently of the embedding function."""
         if self.client is None:
             if chromadb is None:
                 raise ImportError(
@@ -88,6 +122,9 @@ class RetrievalService:
                 settings=Settings(anonymized_telemetry=False),
             )
 
+    def _ensure_initialized(self) -> None:
+        """Ensure the ChromaDB client and collection are initialized."""
+        self._ensure_client()
         if self.collection is None:
             ef = ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"]) if ONNXMiniLM_L6_V2 is not None else None
             self.collection = self.client.get_or_create_collection(
@@ -142,6 +179,7 @@ class RetrievalService:
         )
 
         documents = []
+        ids = (results.get("ids") or [[]])[0]
         if results["documents"] and results["documents"][0]:
             for i, doc in enumerate(results["documents"][0]):
                 distances = results.get("distances")
@@ -158,11 +196,60 @@ class RetrievalService:
                         content=doc,
                         source=metadata.get("source", "unknown"),
                         score=score,
-                        metadata=metadata
+                        metadata=metadata,
+                        chunk_id=ids[i] if i < len(ids) else None,
                     ))
 
-        logger.debug(f"Retrieved {len(documents)} documents for query: {query[:50]}...")
+        logger.debug("Retrieved %d documents", len(documents))
         return documents
+
+    def lookup(self, filters: Sequence[MetadataFilter], *, limit: int) -> list[RetrievedDocument]:
+        """Read a complete bounded metadata match set, without query embeddings.
+
+        All filters are ANDed. Missing fields never match. Numeric values
+        compare across int/float; booleans and strings are separate types.
+        An over-limit match set raises rather than returning an arbitrary
+        subset. Complete matches are sorted by ID.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Lookup limit must be between 1 and 100")
+        if not 1 <= len(filters) <= 16 or not all(isinstance(item, MetadataFilter) for item in filters):
+            raise ValueError("Lookup requires 1 to 16 metadata filters")
+
+        clauses = [{item.field: {f"${item.operator}": item.value}} for item in filters]
+        where = clauses[0] if len(clauses) == 1 else {"$and": clauses}
+        self._ensure_client()
+        collection = self.collection
+        if collection is None:
+            collection = self.client.get_collection(self.collection_name, embedding_function=None)
+        rows = collection.get(where=where, limit=limit + 1, include=["documents", "metadatas"])
+        if len(rows["ids"]) > limit:
+            raise LookupLimitExceeded("Metadata lookup exceeded its result limit")
+
+        documents: list[RetrievedDocument] = []
+        seen: set[str] = set()
+        for identifier, body, metadata in zip(rows["ids"], rows["documents"], rows["metadatas"], strict=True):
+            if (
+                not isinstance(identifier, str)
+                or not identifier
+                or identifier in seen
+                or not isinstance(body, str)
+                or not body.strip()
+                or not isinstance(metadata, dict)
+            ):
+                raise ValueError("Invalid metadata lookup record")
+            seen.add(identifier)
+            source = metadata.get("source")
+            documents.append(
+                RetrievedDocument(
+                    content=body,
+                    source=source if isinstance(source, str) else "unknown",
+                    score=None,
+                    metadata=metadata,
+                    chunk_id=identifier,
+                )
+            )
+        return sorted(documents, key=lambda document: document.chunk_id or "")
 
     def get_document_count(self) -> int:
         """

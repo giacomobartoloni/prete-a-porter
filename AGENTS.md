@@ -354,6 +354,16 @@ correction; a complete eligible draft outside the preferred range carries
 provider truncation returns `output_token_limit`. No placeholder template is returned. There is no
 independent theological evaluation or citation-entailment certification.
 
+The optional domain request `references` list uses the shared `SourceReference`
+envelope (source identifier and bounded scalar locator coordinates). The
+supervisor normalizes user intent during tool selection; the specialist validates
+logical locators and maps them to metadata predicates. No prose reference regex
+or model-generated database query is used. The existing caller-owned draft
+context retains a selection on omitted/null refinement, replaces it on an
+explicit list (including empty), and does not inherit it for new generation.
+Direct A2A requests remain stateless. See the Homily Agent README for supported
+coordinates and the contract definition for the request shape.
+
 ### Technology
 - **Runtime**: Python 3.12+
 - **Framework**: LangGraph (StateGraph)

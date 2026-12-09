@@ -540,3 +540,32 @@ def test_resume_preserves_explicit_draft_length_and_cap():
     result = history.contexts_from_thread(thread)
     assert result["homily"]["preferences"] == {"target_word_count": 240, "max_word_count": 240}
     assert result["homily"]["readings_source"] == "liturgy"
+
+@pytest.mark.parametrize("replacement", [[], [{"source": "manual", "locator": {"page": 3}}]])
+def test_resume_preserves_replaced_or_cleared_selection(replacement):
+    initial = [{"source": "manual", "locator": {"page": 2}}]
+    result = {"status": "success", "data": {"homily": {
+        "liturgical_date": "2026-12-06", "occasion": "mass",
+    }, "sources": ["not a requested reference"]}}
+    thread = {"steps": [
+        {"type": "tool", "name": "Preparo l'omelia", "createdAt": "2026-12-03T10:00:00Z",
+         "input": {"references": initial}, "output": result},
+        {"type": "tool", "name": "Rivedo l'omelia", "createdAt": "2026-12-03T10:01:00Z",
+         "input": {"references": replacement}, "output": result},
+    ]}
+    restored = history.contexts_from_thread(thread)
+    assert restored["homily"]["references"] == replacement
+    assert history.parse_liturgical_context(restored["homily"])["references"] == replacement
+
+
+def test_new_draft_on_same_date_does_not_inherit_reference_selection():
+    result = {"status": "success", "data": {"homily": {
+        "liturgical_date": "2026-12-06", "occasion": "mass",
+    }}}
+    thread = {"steps": [
+        {"type": "tool", "name": "Preparo l'omelia", "createdAt": "2026-12-03T10:00:00Z",
+         "input": {"references": [{"source": "manual", "locator": {"page": 2}}]}, "output": result},
+        {"type": "tool", "name": "Preparo l'omelia", "createdAt": "2026-12-03T10:01:00Z",
+         "input": {}, "output": result},
+    ]}
+    assert "references" not in history.contexts_from_thread(thread)["homily"]

@@ -7,7 +7,8 @@ from chat_core import tools
 
 
 @pytest.mark.asyncio
-async def test_word_count_and_revision_constraints_reach_specialist_without_retries(monkeypatch):
+@pytest.mark.parametrize("operation", ["generate", "refine"])
+async def test_word_count_and_revision_constraints_reach_specialist_without_retries(monkeypatch, operation):
     from chat_core import remote_agents
 
     observed = []
@@ -30,15 +31,25 @@ async def test_word_count_and_revision_constraints_reach_specialist_without_retr
         "psalm": {"reference": "Sal 23", "text": "salmo"},
         "gospel": {"reference": "Mt 5", "text": "beati gli operatori di pace"},
     }
-    prefs = {"target_word_count": 200, "instructions": "Riscrivi con una lite tra fratelli", "target_audience": "youth"}
-    result = await tools.request_homily_refinement(data, "mass", prefs, "Bozza integrale")
+    prefs = {"target_word_count": 200, "instructions": "Riscrivi con una lite tra fratelli", "target_audience": "youth", "parables": ["Figlio prodigo (Lc 15,11-32)"], "themes": ["CCC §263"]}
+    references = [{"source": "CCC", "locator": {"paragraph": 263}}]
+    if operation == "generate":
+        result = await tools.request_homily_generation(data, "mass", prefs, references=references)
+    else:
+        result = await tools.request_homily_refinement(
+            data, "mass", prefs, "Bozza integrale", references=references
+        )
     assert result["status"] == "success"
     assert len(observed) == 1
     url, payload, timeout = observed[0]
     assert url.endswith(":8002")
-    assert payload["operation"] == "refine"
+    assert payload["operation"] == operation
     assert payload["preferences"] == prefs
-    assert payload["existing_draft"] == "Bozza integrale"
+    assert payload["references"] == references
+    if operation == "refine":
+        assert payload["existing_draft"] == "Bozza integrale"
+    else:
+        assert "existing_draft" not in payload
     assert timeout == 110
 
 
@@ -3083,3 +3094,86 @@ async def test_two_explicit_dates_reject_a_third_model_default_after_first_succe
     assert result["requested_dates"] == {"2026-12-06", "2026-12-13"}
     assert result["liturgical_context"]["date"] == "2026-12-06"
     assert "requested_readings_unavailable" in result["messages"][0].content
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation,selection,expected",
+    [
+        ("refine_homily", None, [{"source": "manual", "locator": {"page": 2}}]),
+        ("refine_homily", [], []),
+        ("refine_homily", [{"source": "manual", "locator": {"page": 3}}],
+         [{"source": "manual", "locator": {"page": 3}}]),
+        ("generate_homily", None, None),
+    ],
+)
+async def test_draft_reference_selection_has_generic_replace_semantics(monkeypatch, operation, selection, expected):
+    import json
+    from langchain_core.messages import AIMessage, HumanMessage
+    from chat_core import graph
+
+    selected = _full_reading_context("2026-12-06", "Gospel")
+    previous = {**selected, "references": [{"source": "manual", "locator": {"page": 2}}]}
+    calls = []
+
+    class Tool:
+        async def ainvoke(self, args):
+            calls.append(args)
+            return {"status": "success", "data": {"homily": {
+                "occasion": "mass", "liturgical_date": "2026-12-06",
+            }}}
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, operation, Tool())
+    args = {"occasion": "mass", "liturgical_data": json.dumps(selected["liturgical_data"])}
+    if operation == "refine_homily":
+        args["existing_draft"] = "previous draft"
+    if selection is not None:
+        args["references"] = selection
+
+    result = await graph.tools_node({
+        "messages": [
+            HumanMessage(content="Prepare or revise the draft."),
+            AIMessage(content="", tool_calls=[{"id": "test", "name": operation, "args": args}]),
+        ],
+        "liturgical_context": selected,
+        "homily_context": previous,
+    })
+    assert len(calls) == 1
+    assert calls[0].get("references") == expected
+    assert result["homily_context"].get("references") == expected
+    assert previous["references"] == [{"source": "manual", "locator": {"page": 2}}]
+
+
+@pytest.mark.asyncio
+async def test_malformed_reference_selection_does_not_invoke_tool(monkeypatch):
+    import json
+    from langchain_core.messages import AIMessage
+    from chat_core import graph
+
+    selected = _full_reading_context("2026-12-06", "Gospel")
+    previous = {**selected, "references": [{"source": "manual", "locator": {"page": 2}}]}
+
+    class Tool:
+        async def ainvoke(self, args):
+            pytest.fail("Malformed selection must not reach the specialist")
+
+    monkeypatch.setitem(graph.TOOLS_REGISTRY, "refine_homily", Tool())
+    result = await graph.tools_node({
+        "messages": [AIMessage(content="", tool_calls=[{
+            "id": "test", "name": "refine_homily", "args": {
+                "occasion": "mass", "liturgical_data": json.dumps(selected["liturgical_data"]),
+                "existing_draft": "previous draft",
+                "references": [{"source": "manual", "locator": {"page": {"$gt": 2}}}],
+            },
+        }])],
+        "liturgical_context": selected,
+        "homily_context": previous,
+    })
+    assert "invalid_request" in result["messages"][0].content
+    assert result["homily_context"]["references"] == previous["references"]
+
+
+@pytest.mark.parametrize("tool", [tools.generate_homily, tools.refine_homily])
+def test_reference_selection_is_a_structured_tool_argument(tool):
+    schema = tool.args_schema.model_json_schema()
+    assert "references" in schema["properties"]
+    assert "references" not in schema.get("required", [])

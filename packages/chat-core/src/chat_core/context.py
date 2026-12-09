@@ -6,6 +6,9 @@ import re
 from datetime import date, timedelta
 from typing import Any
 
+from pydantic import ValidationError
+from prete_agent_support.references import reference_payload
+
 ITALIAN_MONTHS = (
     "gennaio",
     "febbraio",
@@ -43,6 +46,11 @@ def parse_liturgical_context(value: object) -> dict[str, Any] | None:
             preferences = stable_preferences(value.get("preferences"))
             if preferences:
                 context["preferences"] = preferences
+            if value.get("references") is not None:
+                try:
+                    context["references"] = reference_payload(value["references"])
+                except ValidationError:
+                    pass  # Discard malformed caller-owned selection, not the valid identity.
             return context
     except ValueError:
         pass
@@ -500,6 +508,7 @@ def context_from_homily_result(
         "date": homily.get("liturgical_date"),
         "occasion": homily.get("occasion"),
         "preferences": effective_preferences(inputs),
+        "references": (json_object(inputs) or {}).get("references"),
     })
     if candidate is None:
         return None

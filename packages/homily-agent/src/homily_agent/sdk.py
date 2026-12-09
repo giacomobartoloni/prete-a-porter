@@ -14,6 +14,7 @@ from a2a.types import AgentSkill, InternalError, Role, UnsupportedOperationError
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from prete_agent_support.references import ReferenceSelection
 from prete_agent_support.sdk_messages import (
     InvalidAgentResult, read_object, require_json_message, structured_message,
 )
@@ -43,6 +44,7 @@ class HomilyRequest(BaseModel):
     liturgical_data: dict[str, Any]
     preferences: dict[str, Any] = Field(default_factory=dict)
     existing_draft: str | None = None
+    references: ReferenceSelection | None = None
 
     @model_validator(mode="after")
     def validate_domain(self):
@@ -85,6 +87,10 @@ class HomilyRequest(BaseModel):
         if set(self.preferences) - set(UserPreferences.model_fields):
             raise ValueError("Unknown preferences")
         UserPreferences.model_validate(self.preferences)
+        if self.references:
+            from homily_agent.rag.references import resolve_selection
+
+            resolve_selection(self.references)
         return self
 
 
@@ -136,6 +142,8 @@ class HomilyExecutor(AgentExecutor):
             safe_errors = []
             for error in exc.errors(include_url=False, include_context=False, include_input=False):
                 location = error["loc"]
+                if "references" in location and "locator" in location:
+                    location = (*location[:location.index("locator") + 1], "<coordinate>")
                 if error["type"] == "extra_forbidden" and location:
                     location = (*location[:-1], "<unknown>")
                 detail = {"loc": location, "type": error["type"]}

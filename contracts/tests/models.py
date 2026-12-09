@@ -143,10 +143,20 @@ class HomilyReadingInput(TypedDict):
     source: NotRequired[StrictStr]
 
 
+class SourceReferenceContract(ConsumerModel):
+    source: Annotated[str, Field(strict=True, min_length=1, max_length=64)]
+    locator: dict[
+        Annotated[str, Field(strict=True, min_length=1, max_length=64)],
+        Annotated[str, Field(strict=True, min_length=1, max_length=256)]
+        | Annotated[int, Field(strict=True, ge=-(2**53 - 1), le=2**53 - 1)],
+    ] = Field(min_length=1, max_length=8)
+
+
 class GenerateRequestContract(ConsumerModel):
     liturgical_data: HomilyReadingInput
     occasion: Occasion = "mass"
     preferences: PreferencesContract = Field(default_factory=PreferencesContract)
+    references: Annotated[list[SourceReferenceContract], Field(max_length=8)] | None = None
 
 
 class RefineRequestContract(GenerateRequestContract):

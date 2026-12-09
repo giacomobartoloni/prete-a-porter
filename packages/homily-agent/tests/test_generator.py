@@ -6,9 +6,21 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 
+from prete_agent_support.references import SourceReference
+
 from homily_agent.generator import HomilyGenerator
 from homily_agent.rag.retrieval import RetrievedDocument
 from homily_agent.state import LiturgicalReading, UserPreferences
+
+
+def bible_reference():
+    return SourceReference(source="Bible", locator={
+        "book": "Lc", "chapter": 15, "verse_start": 11, "verse_end": 32,
+    })
+
+
+def ccc_reference(paragraph):
+    return SourceReference(source="CCC", locator={"paragraph": paragraph})
 
 
 def readings():
@@ -468,3 +480,141 @@ async def test_closer_draft_is_retained_when_both_miss_soft_target():
     homily, _ = await HomilyGenerator(llm=model).generate(readings(), "mass", prefs)
     assert len(model.requests) == 2
     assert length_warning(homily, prefs)["actual_word_count"] == 160
+
+
+@pytest.mark.asyncio
+async def test_exact_evidence_has_priority_and_survives_semantic_failure():
+    from homily_agent.rag.retrieval import MetadataFilter
+
+    class CanonicalCorpus:
+        def lookup(self, filters, *, limit):
+            assert MetadataFilter("abbreviation", "eq", "Lc") in filters
+            assert MetadataFilter("verse_end", "gte", 11) in filters
+            assert limit == 32
+            return [
+                RetrievedDocument("first", "Bible", None, {
+                    "source": "Bible", "abbreviation": "Lc", "chapter": 15, "verse_start": 1, "verse_end": 17,
+                }, "a"),
+                RetrievedDocument("second", "Bible", None, {
+                    "source": "Bible", "abbreviation": "Lc", "chapter": 15, "verse_start": 16, "verse_end": 32,
+                }, "b"),
+            ]
+
+        def retrieve(self, query):
+            raise RuntimeError("private query must not leak")
+
+    llm = Model(response(200, ["S1", "S2", "unknown"]))
+    prefs = UserPreferences(target_word_count=200, parables=["Figlio prodigo (Lc 15,11-32)"])
+    _, sources = await HomilyGenerator(CanonicalCorpus(), llm=llm).generate(
+        readings(), "mass", prefs, references=[bible_reference()]
+    )
+    supplied = json.loads(llm.requests[0][-1].content)["sources"]
+    assert [source["content"] for source in supplied] == ["first", "second"]
+    assert sources == ["Bible Lc 15,1-17", "Bible Lc 15,16-32"]
+
+
+@pytest.mark.asyncio
+async def test_canonical_source_is_not_duplicated_or_silently_truncated():
+    small = RetrievedDocument("complete body", "CCC", None, {"source": "CCC", "paragraph_num": 263}, "ccc_263")
+    large = RetrievedDocument("x" * 2501, "CCC", None, {"source": "CCC", "paragraph_num": 264}, "ccc_264")
+
+    class CorpusWithOverlap:
+        def lookup(self, filters, *, limit):
+            return [small]
+
+        def retrieve(self, query):
+            return [small, large]
+
+    llm = Model(response(200, ["S1", "S2"]))
+    _, sources = await HomilyGenerator(CorpusWithOverlap(), llm=llm).generate(
+        readings(), "mass", UserPreferences(target_word_count=200, themes=["mercy"]),
+        references=[ccc_reference(263)]
+    )
+    supplied = json.loads(llm.requests[0][-1].content)["sources"]
+    assert supplied == [{"id": "S1", "source": "CCC §263", "content": "complete body"}]
+    assert sources == ["CCC §263"]
+
+
+@pytest.mark.asyncio
+async def test_lookup_failure_does_not_remove_semantic_fallback():
+    class UnavailableLookup(Corpus):
+        def lookup(self, filters, *, limit):
+            raise RuntimeError("unavailable")
+
+    llm = Model(response(200, ["S1"]))
+    _, sources = await HomilyGenerator(UnavailableLookup(), llm=llm).generate(
+        readings(), "mass", UserPreferences(target_word_count=200, themes=["mercy"]),
+        references=[ccc_reference(263)]
+    )
+    assert sources == ["CCC §2447"]
+
+
+@pytest.mark.asyncio
+async def test_lookup_overflow_does_not_remove_semantic_fallback():
+    from homily_agent.rag.retrieval import LookupLimitExceeded
+
+    class OverflowingLookup(Corpus):
+        def lookup(self, filters, *, limit):
+            raise LookupLimitExceeded("overflow")
+
+    llm = Model(response(200, ["S1"]))
+    _, sources = await HomilyGenerator(OverflowingLookup(), llm=llm).generate(
+        readings(), "mass", UserPreferences(target_word_count=200, themes=["mercy"]),
+        references=[ccc_reference(263)]
+    )
+    assert sources == ["CCC §2447"]
+
+
+@pytest.mark.parametrize(
+    "draft,selection,expected",
+    [
+        pytest.param(None, [bible_reference(), ccc_reference(2629)],
+                     ["Bible Lc 15,11-32", "CCC §2629"], id="generate"),
+        pytest.param("Bozza precedente", [bible_reference(), ccc_reference(2629)],
+                     ["Bible Lc 15,11-32", "CCC §2629"], id="refine"),
+        pytest.param("Bozza precedente", [ccc_reference(2631)],
+                     ["CCC §2631"], id="replacement"),
+        pytest.param("Bozza precedente", [], [], id="clear"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_exact_lookup_uses_structured_selection_only(draft, selection, expected):
+    from homily_agent.rag.retrieval import MetadataFilter
+
+    documents = {
+        "Bible": RetrievedDocument("passage", "Bible", None, {
+            "source": "Bible", "abbreviation": "Lc", "chapter": 15,
+            "verse_start": 11, "verse_end": 32,
+        }, "bible"),
+        **{paragraph: RetrievedDocument(
+            "paragraph", "CCC", None, {"source": "CCC", "paragraph_num": paragraph}, f"ccc_{paragraph}"
+        ) for paragraph in (2629, 2631)},
+    }
+    calls = []
+
+    class CanonicalCorpus:
+        def lookup(self, filters, *, limit):
+            calls.append((filters, limit))
+            if MetadataFilter("source", "eq", "Bible") in filters:
+                return [documents["Bible"]]
+            paragraph = next(item.value for item in filters if item.field == "paragraph_num")
+            return [documents[paragraph]]
+
+        def retrieve(self, query):
+            return []
+
+    model = Model(response(300, [f"S{n + 1}" for n in range(len(expected))]))
+    _, sources = await HomilyGenerator(CanonicalCorpus(), llm=model).generate(
+        readings(), "mass", UserPreferences(
+            target_audience="children", tone="conversational", target_word_count=300,
+            parables=["Lc 15,11-32"], themes=["CCC §2629"],
+            instructions="Rivedi il testo; Catechismo della Chiesa Cattolica §2629.",
+        ), existing_draft=draft, references=selection,
+    )
+    request = json.loads(model.requests[0][-1].content)
+    assert [source["source"] for source in request["sources"]] == expected
+    assert sources == expected
+    assert request["references"] == [item.model_dump(mode="json") for item in selection]
+    assert request["operation"] == ("refine" if draft is not None else "generate")
+    assert len(calls) == len(selection)
+    assert len(model.requests) == 1
