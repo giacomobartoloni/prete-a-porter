@@ -187,3 +187,11 @@ See the [Chainlit session reference](https://github.com/chainlit/docs/blob/main/
 and [ChatSettings reference](https://github.com/chainlit/docs/blob/main/api-reference/chat-settings.mdx)
 for reserved keys and widget/session behavior; the installed2.12 implementation
 was also inspected for this integration.
+
+## Optional local MCP account management
+
+The trusted local [MCP overlay](../prete-mcp/README.md) runs the existing
+Chainlit app mounted in a small FastAPI host at the same root. The header link
+opens a server-rendered, cookie-authenticated key management page. It uses
+PostgreSQL account ownership and the same quota function as native chat.
+The default stock Chainlit CLI, session authentication and frontend stay unchanged.

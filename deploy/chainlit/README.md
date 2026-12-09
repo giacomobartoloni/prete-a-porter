@@ -437,3 +437,11 @@ Retention is an owner decision (plan §29).
 For production A2A HTTPS, use the [consolidated TLS overlay](../a2a-tls/README.md)
 with the root Compose file. It configures both the in-process Chainlit supervisor
 and the separate orchestrator service with the HTTPS endpoints and trusted CA.
+
+## Optional MCP credentials (local experiment only)
+
+Existing databases must reapply the idempotent `deploy/chainlit/init.sql` before
+starting the optional MCP overlay. New databases already have the schema.
+The migration is additive; no user or thread changes. See [prete-mcp](../../packages/prete-mcp/README.md).
+The default Caddy host denies the local credential management and internal
+MCP authority paths. The MCP overlay is not a production release configuration.
