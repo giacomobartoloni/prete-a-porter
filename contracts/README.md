@@ -23,7 +23,11 @@ Homily requires an explicit ISO date, consistent occasion/date metadata when
 present, complete first reading, psalm and Gospel, and a second reading for
 Sunday Mass; supplied optional readings must be nonblank. Refine and adjust
 require a nonblank complete draft. Unsupported preferences are rejected and
-integral protobuf numbers are restored to integer word counts. The JSON schema
+integral protobuf numbers are restored to integer word counts and logical source
+coordinates. Optional `references` selects bounded structured exact lookup
+candidates; the envelope is generic, while supported coordinate shapes belong
+to the specialist. Omitted/null and empty selections are distinct in the
+caller-owned draft context; direct A2A requests do not inherit state. The JSON schema
 describes the request shape; these semantic constraints are tested separately.
 Homily's approximate word target guides at most one correction; a structurally
 complete draft within any explicit hard maximum may succeed outside that range,

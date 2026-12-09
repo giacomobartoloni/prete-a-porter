@@ -1,43 +1,21 @@
 """Strict canonical locators for the locally indexed Bible and Catechism."""
 
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from itertools import islice
 from typing import Literal
+
+from prete_agent_support.references import MAX_REFERENCES, SourceReference
 
 from homily_agent.rag.bible_parser import BOOK_METADATA
 from homily_agent.rag.retrieval import MetadataFilter, RetrievalService, RetrievedDocument
 
 _ABBREVIATIONS = frozenset(meta["abb"] for meta in BOOK_METADATA.values())
-_ALIASES = {value.casefold(): value for value in _ABBREVIATIONS}
-_ALIASES.update({name.casefold(): meta["abb"] for name, meta in BOOK_METADATA.items()})
-_ALIASES.update({
-    "genesi": "Gen", "esodo": "Es", "giona": "Gn", "salmi": "Sal",
-    "isaia": "Is", "matteo": "Mt", "marco": "Mc", "luca": "Lc",
-    "giovanni": "Gv", "atti": "At", "romani": "Rm",
-})
-# Some liturgical sources abbreviate Genesis as Gn; our index uses Gn for Jonah.
-# Require the unambiguous full name or Gen rather than guess the intended book.
-_ALIASES.pop("gn")
-_VERSE_SPAN = r"([0-9]{1,6})\s*[:,]\s*([0-9]{1,6})(?:\s*[-–—]\s*([0-9]{1,6}))?"
-_BIBLE = re.compile(r"(.+?)\s+" + _VERSE_SPAN)
-_CCC = re.compile(r"(?:CCC|Catechismo)\s*§?\s*([0-9]{1,6})", re.IGNORECASE)
-_BOOK_NAMES = "|".join(re.escape(name) for name in sorted(_ALIASES, key=lambda name: (-len(name), name)))
-# Reject a supported prefix of an unsupported range, list or suffixed verse.
-_INLINE_REFERENCE = re.compile(
-    rf"(?<!\w)(?:{_CCC.pattern}|(?:{_BOOK_NAMES})\s+{_VERSE_SPAN})"
-    r"(?!\w|\s*[-–—/]|\s*[,.:;]\s*[0-9])",
-    re.IGNORECASE,
-)
-_MAX_REFERENCES = 8
-_MAX_ITEMS = 32
 _BIBLE_LOOKUP_LIMIT = 32
 _CCC_LOOKUP_LIMIT = 5
 
 
 def _positive(value: int) -> bool:
-    return type(value) is int and value > 0
+    return type(value) is int and 1 <= value <= 999999
 
 
 @dataclass(frozen=True)
@@ -72,45 +50,22 @@ class CatechismReference:
 Reference = BibleReference | CatechismReference
 
 
-def parse_reference(text: str) -> Reference | None:
-    """Recognize a complete supported locator, never a partial match in prose."""
-    text = " ".join(text.strip().split())
-    match = _CCC.fullmatch(text)
-    try:
-        if match:
-            return CatechismReference(int(match[1]))
-        match = _BIBLE.fullmatch(text)
-        if match:
-            abbreviation = _ALIASES.get(match[1].casefold())
-            if abbreviation:
-                return BibleReference(abbreviation, int(match[2]), int(match[3]), int(match[4] or match[3]))
-    except ValueError:
-        return None
-    return None
-
-
-def extract_references(
-    values: Iterable[str], *, instructions: str | None = None,
-) -> tuple[Reference, ...]:
-    """Prioritize structured locators; optionally discover explicit prose mentions.
-
-    A mention is a retrieval candidate, not proof of affirmative user intent.
-    """
-    candidates: list[str] = []
-    for value in islice(values, _MAX_ITEMS):
-        if len(value) <= 1024:
-            candidates.append(value)
-            candidates.extend(re.findall(r"\(([^()]*)\)", value))
-    if instructions and len(instructions) <= 4000:
-        candidates.extend(match.group() for match in _INLINE_REFERENCE.finditer(" ".join(instructions.split())))
-
+def resolve_selection(selection: Iterable[SourceReference]) -> tuple[Reference, ...]:
+    """Validate the specialist's logical coordinates, not arbitrary metadata filters."""
     found: dict[Reference, None] = {}
-    for candidate in candidates:
-        reference = parse_reference(candidate)
-        if reference is not None:
-            found[reference] = None
-            if len(found) == _MAX_REFERENCES:
-                break
+    for index, item in enumerate(selection):
+        if index >= MAX_REFERENCES:
+            raise ValueError("Too many references")
+        locator = item.locator
+        if item.source == "Bible" and set(locator) == {"book", "chapter", "verse_start", "verse_end"}:
+            reference: Reference = BibleReference(
+                locator["book"], locator["chapter"], locator["verse_start"], locator["verse_end"]
+            )
+        elif item.source == "CCC" and set(locator) == {"paragraph"}:
+            reference = CatechismReference(locator["paragraph"])
+        else:
+            raise ValueError("Unsupported source or locator shape")
+        found[reference] = None
     return tuple(found)
 
 

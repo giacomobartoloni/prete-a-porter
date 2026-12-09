@@ -137,6 +137,7 @@ class HomilyAgentHandler:
             occasion=occasion,
             user_preferences=user_prefs,
             existing_draft=existing_draft,
+            references=params.get("references") or [],
         )
 
         graph_state: GraphState = {"homily_state": initial_state}

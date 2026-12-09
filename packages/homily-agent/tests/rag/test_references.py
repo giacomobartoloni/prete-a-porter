@@ -3,43 +3,61 @@
 import pytest
 from chromadb.errors import InvalidCollectionException
 
+from prete_agent_support.references import SourceReference
+
 from homily_agent.rag import retrieval
 from homily_agent.rag.references import (
     BibleReference,
     CatechismReference,
-    extract_references,
-    parse_reference,
+    resolve_selection,
     resolve_reference,
 )
 
 
 @pytest.mark.parametrize(
-    "text,expected",
+    "source,locator,expected",
     [
-        ("Lc 15,11-32", BibleReference("Lc", 15, 11, 32)),
-        ("Luca 15:11–32", BibleReference("Lc", 15, 11, 32)),
-        ("Luca 15,11", BibleReference("Lc", 15, 11, 11)),
-        ("Giona 1,1", BibleReference("Gn", 1, 1, 1)),
-        ("Genesi 1,1", BibleReference("Gen", 1, 1, 1)),
-        ("1Gv 3,1", BibleReference("1Gv", 3, 1, 1)),
-        ("CCC §263", CatechismReference(263)),
-        ("Catechismo 263", CatechismReference(263)),
+        ("Bible", {"book": "Lc", "chapter": 15, "verse_start": 11, "verse_end": 32},
+         BibleReference("Lc", 15, 11, 32)),
+        ("Bible", {"book": "Gen", "chapter": 1, "verse_start": 1, "verse_end": 1},
+         BibleReference("Gen", 1, 1, 1)),
+        ("Bible", {"book": "Gn", "chapter": 1, "verse_start": 1, "verse_end": 1},
+         BibleReference("Gn", 1, 1, 1)),
+        ("CCC", {"paragraph": 2629}, CatechismReference(2629)),
     ],
 )
-def test_supported_references(text, expected):
-    assert parse_reference(text) == expected
+def test_supported_structured_references(source, locator, expected):
+    selection = [SourceReference(source=source, locator=locator)]
+    assert resolve_selection(selection) == (expected,)
 
 
-@pytest.mark.parametrize("text", ["Gn 1,1", "Lc 15,32-11", "Lc 15,0", "Lc 15", "Lc 15,1-16,3", "Lc 15,1.3", "foo 15,1", "CCC 0", "CCC 1-3"])
-def test_unsupported_references_are_not_guessed(text):
-    assert parse_reference(text) is None
+@pytest.mark.parametrize(
+    "source,locator",
+    [
+        ("manual", {"document": "guide", "page": 2}),
+        ("Bible", {"book": "Luca", "chapter": 15, "verse_start": 11, "verse_end": 32}),
+        ("Bible", {"book": "Lc", "chapter": 15, "verse_start": 32, "verse_end": 11}),
+        ("Bible", {"book": "Lc", "chapter": 15, "verse_start": 0, "verse_end": 32}),
+        ("Bible", {"book": "Lc", "chapter": 15, "verse_start": "11", "verse_end": 32}),
+        ("Bible", {"book": "Lc", "chapter": 15, "verse_start": 1, "verse_end": 1001}),
+        ("Bible", {"book": "Lc", "chapter": 15}),
+        ("CCC", {"paragraph": 0}),
+        ("CCC", {"paragraph": "2629"}),
+        ("CCC", {"paragraph": 1000000}),
+        ("CCC", {"paragraph": 2629, "field": "unexpected"}),
+    ],
+)
+def test_specialist_rejects_unsupported_source_or_coordinates(source, locator):
+    with pytest.raises(ValueError):
+        resolve_selection([SourceReference(source=source, locator=locator)])
 
 
-def test_preference_extraction_is_bounded_and_deduplicated():
-    assert extract_references(["Parabola (Lc 15,11-32)", "Luca 15:11–32", "CCC 263", "testo Lc 15,1"]) == (
-        BibleReference("Lc", 15, 11, 32), CatechismReference(263)
-    )
-    assert len(extract_references(f"CCC {n}" for n in range(1, 100))) == 8
+def test_selection_preserves_order_and_deduplicates():
+    one = SourceReference(source="CCC", locator={"paragraph": 263})
+    two = SourceReference(source="CCC", locator={"paragraph": 2629})
+    assert resolve_selection([two, one, two]) == (CatechismReference(2629), CatechismReference(263))
+    with pytest.raises(ValueError, match="Too many references"):
+        resolve_selection([one] * 9)
 
 
 class LocalEmbedding:
@@ -123,35 +141,3 @@ def test_resolver_propagates_overflow_without_claiming_missing():
 
     with pytest.raises(LookupLimitExceeded):
         resolve_reference(Store(), CatechismReference(263))
-
-
-def test_inline_references_reuse_the_canonical_grammar_and_deduplicate():
-    assert extract_references(
-        ["Lc 15,11-32"],
-        instructions="Utilizzare Luca 15:11–32 e il CCC §2629 (la preghiera).",
-    ) == (BibleReference("Lc", 15, 11, 32), CatechismReference(2629))
-    assert extract_references(
-        [], instructions="Parabola: Lc 15,11-32. Fonte: Catechismo 2629."
-    ) == (BibleReference("Lc", 15, 11, 32), CatechismReference(2629))
-    assert extract_references(
-        [], instructions="Vedi 1Gv 3,1 e Giona 1,1."
-    ) == (BibleReference("1Gv", 3, 1, 1), BibleReference("Gn", 1, 1, 1))
-
-
-@pytest.mark.parametrize(
-    "locator",
-    ["Gn 1,1", "Lc 15", "Lc 15,0", "Lc 15,32-11", "Lc 15,1-16,3",
-     "Lc 15,1.3", "Lc 15,1a", "Lc 15,1-", "CCC 1-3", "CCC 0", "CCC 2629a", "XCCC 263",
-     "CCC 2629 / 2631", "Lc 15,1 / 3"],
-)
-def test_inline_references_do_not_guess_unsupported_prefixes(locator):
-    assert extract_references([], instructions=f"Considera {locator}.") == ()
-
-
-def test_inline_references_share_the_existing_budget():
-    structured = [f"CCC {n}" for n in range(1, 8)]
-    assert extract_references(
-        structured, instructions="CCC 1 e CCC 2629 e CCC 2631."
-    ) == tuple(CatechismReference(n) for n in [*range(1, 8), 2629])
-    assert extract_references([], instructions="x" * 4000 + " CCC 2629") == ()
-    assert extract_references([], instructions="x" * 1500 + " CCC 2629.") == (CatechismReference(2629),)

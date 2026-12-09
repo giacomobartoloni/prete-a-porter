@@ -8,6 +8,8 @@ from datetime import datetime
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
+from prete_agent_support.references import ReferenceSelection
+
 
 class Reading(BaseModel):
     """
@@ -143,6 +145,7 @@ class HomilyAgentState(BaseModel):
     occasion: Literal["mass", "marriage", "baptism", "funeral"] = "mass"
     user_preferences: Optional[UserPreferences] = None
     existing_draft: Optional[str] = None
+    references: ReferenceSelection = Field(default_factory=list)
     rag_results: Optional[list[str]] = None
     generated_homily: Optional[GeneratedHomily] = None
     error: Optional[str] = None

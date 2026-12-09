@@ -6,9 +6,21 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 
+from prete_agent_support.references import SourceReference
+
 from homily_agent.generator import HomilyGenerator
 from homily_agent.rag.retrieval import RetrievedDocument
 from homily_agent.state import LiturgicalReading, UserPreferences
+
+
+def bible_reference():
+    return SourceReference(source="Bible", locator={
+        "book": "Lc", "chapter": 15, "verse_start": 11, "verse_end": 32,
+    })
+
+
+def ccc_reference(paragraph):
+    return SourceReference(source="CCC", locator={"paragraph": paragraph})
 
 
 def readings():
@@ -493,7 +505,9 @@ async def test_exact_evidence_has_priority_and_survives_semantic_failure():
 
     llm = Model(response(200, ["S1", "S2", "unknown"]))
     prefs = UserPreferences(target_word_count=200, parables=["Figlio prodigo (Lc 15,11-32)"])
-    _, sources = await HomilyGenerator(CanonicalCorpus(), llm=llm).generate(readings(), "mass", prefs)
+    _, sources = await HomilyGenerator(CanonicalCorpus(), llm=llm).generate(
+        readings(), "mass", prefs, references=[bible_reference()]
+    )
     supplied = json.loads(llm.requests[0][-1].content)["sources"]
     assert [source["content"] for source in supplied] == ["first", "second"]
     assert sources == ["Bible Lc 15,1-17", "Bible Lc 15,16-32"]
@@ -513,7 +527,8 @@ async def test_canonical_source_is_not_duplicated_or_silently_truncated():
 
     llm = Model(response(200, ["S1", "S2"]))
     _, sources = await HomilyGenerator(CorpusWithOverlap(), llm=llm).generate(
-        readings(), "mass", UserPreferences(target_word_count=200, themes=["CCC 263"])
+        readings(), "mass", UserPreferences(target_word_count=200, themes=["mercy"]),
+        references=[ccc_reference(263)]
     )
     supplied = json.loads(llm.requests[0][-1].content)["sources"]
     assert supplied == [{"id": "S1", "source": "CCC §263", "content": "complete body"}]
@@ -528,7 +543,8 @@ async def test_lookup_failure_does_not_remove_semantic_fallback():
 
     llm = Model(response(200, ["S1"]))
     _, sources = await HomilyGenerator(UnavailableLookup(), llm=llm).generate(
-        readings(), "mass", UserPreferences(target_word_count=200, themes=["CCC 263"])
+        readings(), "mass", UserPreferences(target_word_count=200, themes=["mercy"]),
+        references=[ccc_reference(263)]
     )
     assert sources == ["CCC §2447"]
 
@@ -543,126 +559,62 @@ async def test_lookup_overflow_does_not_remove_semantic_fallback():
 
     llm = Model(response(200, ["S1"]))
     _, sources = await HomilyGenerator(OverflowingLookup(), llm=llm).generate(
-        readings(), "mass", UserPreferences(target_word_count=200, themes=["CCC 263"])
+        readings(), "mass", UserPreferences(target_word_count=200, themes=["mercy"]),
+        references=[ccc_reference(263)]
     )
     assert sources == ["CCC §2447"]
 
 
 @pytest.mark.parametrize(
-    "draft,parables,themes,instructions,bible,paragraphs,declared",
+    "draft,selection,expected",
     [
-        pytest.param(
-            None,
-            ["Lc 15,11-32"],
-            ["ritorno a Dio", "preghiera di conversione", "Avvento come cammino di ritorno"],
-            "Omelia per la Messa di domenica 6 dicembre 2026 (II domenica di Avvento, anno B), "
-            "rivolta ai ragazzi, di circa 300 parole. Sviluppare il tema del ritorno a Dio attraverso "
-            "la preghiera. Utilizzare come parabola Lc 15,11-32 (il figlio prodigo) e come fonte "
-            "teologica il CCC §2629 (la preghiera come ritorno a Dio, preghiera di conversione).",
-            True, (2629,), ("S1", "S2", "S3"),
-            id="generation-instructions",
-        ),
-        pytest.param(
-            "Bozza precedente",
-            None,
-            None,
-            "Riscrivi l'omelia per domenica 6 dicembre 2026 (II domenica di Avvento, anno B), "
-            "rivolta ai ragazzi, di circa 300 parole, rendendola più coinvolgente. Mantieni il tono "
-            "conversazionale e i destinatari (ragazzi). Usa un esempio concreto ambientato a scuola. "
-            "Mantieni entrambe le fonti precedenti: la parabola del figlio prodigo (Lc 15,11-32) "
-            "e la fonte teologica CCC §2629. Sviluppa il tema del ritorno a Dio attraverso la preghiera.",
-            True, (2629,), ("S1", "S2", "S3"),
-            id="refinement-instructions",
-        ),
-        pytest.param(
-            "Bozza precedente", ["Lc 15,11-32"], [],
-            "Elimina il riferimento al CCC §2629.",
-            True, (2629,), ("S1", "S2"),
-            id="removed-mention-is-only-a-candidate",
-        ),
-        pytest.param(
-            "Bozza precedente", ["Lc 15,11-32"], ["CCC §2631"],
-            "Sostituisci CCC §2629 con CCC §2631.",
-            True, (2631, 2629), ("S1", "S2", "S3"),
-            id="replacement-prefers-structured-locator",
-        ),
-        pytest.param(
-            "Bozza precedente", ["Lc 15,11-32"], ["CCC §2629"],
-            "Rendi il testo più semplice.",
-            True, (2629,), ("S1", "S2", "S3"),
-            id="structured-retention",
-        ),
-        pytest.param(
-            "Bozza precedente: Lc 15,11-32 e CCC §2629.", None, None,
-            "Rendi il testo più semplice.",
-            False, (), (),
-            id="no-implicit-draft-scan",
-        ),
+        pytest.param(None, [bible_reference(), ccc_reference(2629)],
+                     ["Bible Lc 15,11-32", "CCC §2629"], id="generate"),
+        pytest.param("Bozza precedente", [bible_reference(), ccc_reference(2629)],
+                     ["Bible Lc 15,11-32", "CCC §2629"], id="refine"),
+        pytest.param("Bozza precedente", [ccc_reference(2631)],
+                     ["CCC §2631"], id="replacement"),
+        pytest.param("Bozza precedente", [], [], id="clear"),
     ],
 )
 @pytest.mark.asyncio
-async def test_instruction_reference_candidates_in_generation_and_revision(
-    draft, parables, themes, instructions, bible, paragraphs, declared,
-):
+async def test_exact_lookup_uses_structured_selection_only(draft, selection, expected):
     from homily_agent.rag.retrieval import MetadataFilter
 
-    lookup_calls = []
+    documents = {
+        "Bible": RetrievedDocument("passage", "Bible", None, {
+            "source": "Bible", "abbreviation": "Lc", "chapter": 15,
+            "verse_start": 11, "verse_end": 32,
+        }, "bible"),
+        **{paragraph: RetrievedDocument(
+            "paragraph", "CCC", None, {"source": "CCC", "paragraph_num": paragraph}, f"ccc_{paragraph}"
+        ) for paragraph in (2629, 2631)},
+    }
+    calls = []
 
     class CanonicalCorpus:
         def lookup(self, filters, *, limit):
-            lookup_calls.append((filters, limit))
+            calls.append((filters, limit))
             if MetadataFilter("source", "eq", "Bible") in filters:
-                return [
-                    RetrievedDocument("first", "Bible", None, {
-                        "source": "Bible", "abbreviation": "Lc", "chapter": 15,
-                        "verse_start": 1, "verse_end": 17,
-                    }, "a"),
-                    RetrievedDocument("second", "Bible", None, {
-                        "source": "Bible", "abbreviation": "Lc", "chapter": 15,
-                        "verse_start": 16, "verse_end": 32,
-                    }, "b"),
-                ]
-            for paragraph in (2629, 2631):
-                if MetadataFilter("paragraph_num", "eq", paragraph) in filters:
-                    return [RetrievedDocument(
-                        f"paragraph {paragraph}", "CCC", None,
-                        {"source": "CCC", "paragraph_num": paragraph}, f"ccc_{paragraph}",
-                    )]
-            return []
+                return [documents["Bible"]]
+            paragraph = next(item.value for item in filters if item.field == "paragraph_num")
+            return [documents[paragraph]]
 
         def retrieve(self, query):
             return []
 
-    # The fixture selects only relevant candidate IDs. This tests the wiring
-    # and attribution boundary, not a real model's compliance with exclusions.
-    model = Model(response(300, list(declared)))
+    model = Model(response(300, [f"S{n + 1}" for n in range(len(expected))]))
     _, sources = await HomilyGenerator(CanonicalCorpus(), llm=model).generate(
         readings(), "mass", UserPreferences(
             target_audience="children", tone="conversational", target_word_count=300,
-            parables=parables, themes=themes, instructions=instructions,
-        ), existing_draft=draft,
+            parables=["Lc 15,11-32"], themes=["CCC §2629"],
+            instructions="Rivedi il testo; Catechismo della Chiesa Cattolica §2629.",
+        ), existing_draft=draft, references=selection,
     )
     request = json.loads(model.requests[0][-1].content)
-    labels = ["Bible Lc 15,1-17", "Bible Lc 15,16-32"] if bible else []
-    labels.extend(f"CCC §{paragraph}" for paragraph in paragraphs)
-    assert [source["source"] for source in request["sources"]] == labels
-
-    expected_calls = []
-    if bible:
-        expected_calls.append(([
-            MetadataFilter("source", "eq", "Bible"),
-            MetadataFilter("abbreviation", "eq", "Lc"),
-            MetadataFilter("chapter", "eq", 15),
-            MetadataFilter("verse_start", "lte", 32),
-            MetadataFilter("verse_end", "gte", 11),
-        ], 32))
-    expected_calls.extend(([
-        MetadataFilter("source", "eq", "CCC"),
-        MetadataFilter("paragraph_num", "eq", paragraph),
-    ], 5) for paragraph in paragraphs)
-    assert lookup_calls == expected_calls
-    assert sources == [source["source"] for source in request["sources"] if source["id"] in declared]
-    assert request["preferences"]["instructions"] == instructions
+    assert [source["source"] for source in request["sources"]] == expected
+    assert sources == expected
+    assert request["references"] == [item.model_dump(mode="json") for item in selection]
     assert request["operation"] == ("refine" if draft is not None else "generate")
-    assert request["existing_draft"] == draft
+    assert len(calls) == len(selection)
     assert len(model.requests) == 1

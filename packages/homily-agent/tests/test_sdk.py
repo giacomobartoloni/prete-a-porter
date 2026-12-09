@@ -470,3 +470,41 @@ async def test_real_graph_returns_domain_error_for_persistent_invalid_output(cre
             result = await call(http, **params)
     assert result == {"status": "error", "error": "invalid_model_output"}
     assert model.ainvoke.await_count == 2
+
+@pytest.mark.asyncio
+async def test_sdk_accepts_logical_reference_and_restores_integral_coordinate(credentials):
+    handler = AsyncMock(return_value={"status": "success"})
+    app = create_homily_app(handler, agent_url=URL)
+    reference = {"source": "CCC", "locator": {"paragraph": 2629}}
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH
+        ) as http:
+            result = await call(http, references=[reference])
+    assert result == {"status": "success"}
+    received = handler.await_args.args[1]["references"]
+    assert received == [reference]
+    assert type(received[0]["locator"]["paragraph"]) is int
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reference",
+    [
+        {"source": "manual", "locator": {"document": "guide", "page": 1}},
+        {"source": "CCC", "locator": {"paragraph": "2629"}},
+        {"source": "CCC", "locator": {"paragraph": True}},
+        {"source": "CCC", "locator": {"private-coordinate-name": {"value": 2629}}},
+    ],
+)
+async def test_sdk_rejects_invalid_locator_before_execution(credentials, caplog, reference):
+    handler = AsyncMock()
+    app = create_homily_app(handler, agent_url=URL)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=URL, auth=AUTH
+        ) as http:
+            result = await call(http, references=[reference])
+    assert result == {"status": "error", "error": "invalid_request"}
+    handler.assert_not_awaited()
+    assert "private-coordinate-name" not in caplog.text

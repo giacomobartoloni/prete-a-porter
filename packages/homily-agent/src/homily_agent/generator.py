@@ -3,16 +3,18 @@
 import json
 import logging
 import os
+from collections.abc import Sequence
 from typing import Any
 
 from prete_agent_support.llm import create_llm
+from prete_agent_support.references import SourceReference
 
 from homily_agent.blocking import run_blocking
 from homily_agent.composition import compose, effective_word_target
 from homily_agent.rag import RetrievalService
 from homily_agent.rag.references import (
     Reference,
-    extract_references,
+    resolve_selection,
     metadata_reference,
     resolve_reference,
     source_label,
@@ -124,6 +126,7 @@ class HomilyGenerator:
         occasion: str,
         preferences: UserPreferences,
         existing_draft: str | None = None,
+        references: Sequence[SourceReference] = (),
     ) -> tuple[GeneratedHomily, list[str]]:
         """Compose complete sections; a supplied draft requests a real rewrite."""
         if existing_draft is not None and not existing_draft.strip():
@@ -131,10 +134,7 @@ class HomilyGenerator:
         query = " ".join(
             [occasion, liturgical_data.gospel.text[:1200], *(preferences.themes or []), *(preferences.parables or [])]
         )
-        references = extract_references(
-            [*(preferences.parables or []), *(preferences.themes or [])],
-            instructions=preferences.instructions,
-        )
+        canonical = resolve_selection(references)
         request = {
             "operation": "refine" if existing_draft is not None else "generate",
             "readings": liturgical_data.model_dump(),
@@ -142,6 +142,7 @@ class HomilyGenerator:
             "preferences": preferences.model_dump(),
             "target_word_count": effective_word_target(preferences),
             "existing_draft": existing_draft,
-            "sources": await run_blocking(self._sources, query, references),
+            "references": [item.model_dump(mode="json") for item in references],
+            "sources": await run_blocking(self._sources, query, canonical),
         }
         return await compose(self._model(), request)
