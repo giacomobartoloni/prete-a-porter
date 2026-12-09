@@ -1,0 +1,33 @@
+name: MCP revision staging
+on:
+  push:
+    branches: [feat/mcp-chat-entrypoint]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v4
+      - name: Resolve actual locks
+        run: |
+          cd packages/prete-mcp
+          uv lock
+          echo MCP_LOCK_DIFF_START
+          git diff --no-color -- uv.lock
+          echo MCP_LOCK_DIFF_END
+          cd ../prete-chat
+          uv lock
+          echo CHAT_LOCK_DIFF_START
+          git diff --no-color -- uv.lock
+          echo CHAT_LOCK_DIFF_END
+      - name: Test MCP
+        working-directory: packages/prete-mcp
+        run: uv run --locked --extra dev pytest tests -q
+      - name: Test account routes
+        working-directory: packages/prete-chat
+        run: uv run --locked --extra dev pytest tests/test_api_keys.py -q

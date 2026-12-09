@@ -15,7 +15,7 @@ jobs:
     env:
       A2A_BASIC_AUTH_USERNAME: compose-test
       A2A_BASIC_AUTH_PASSWORD: compose-test-password
-      MCP_API_KEY: compose-fixture-only-not-a-real-secret
+      MCP_INTERNAL_KEY: compose-fixture-only-not-a-real-secret
       PRETE_CHAT_DB_PASSWORD: compose-test-password
       CHAINLIT_AUTH_SECRET: compose-test-secret-not-for-production
     steps:
@@ -26,7 +26,7 @@ jobs:
           docker compose --project-name pr10-compose-ci --env-file .env.example --profile dev config --no-env-resolution --format json > /tmp/compose-dev.json
           docker compose --project-name pr10-compose-ci --env-file .env.example --profile debug config --no-env-resolution --format json > /tmp/compose-debug.json
           docker compose --project-name pr10-compose-ci --env-file .env.example --profile dev -f docker-compose.yml -f deploy/librechat/docker-compose.librechat.yml config --no-env-resolution --format json > /tmp/compose-librechat.json
-          docker compose --project-name pr10-compose-ci --env-file .env.example -f docker-compose.yml -f deploy/mcp/docker-compose.mcp.yml config --no-env-resolution --format json > /tmp/compose-mcp.json
+          docker compose --project-name pr10-compose-ci --env-file .env.example --profile mcp -f docker-compose.yml -f deploy/mcp/docker-compose.mcp.yml config --no-env-resolution --format json > /tmp/compose-mcp.json
       - name: Verify default and development service boundaries
         run: |
           python - <<'PY'
@@ -69,23 +69,17 @@ jobs:
           assert {"prete-chat-data", "prete-chat-db-data", "caddy_data",
                   "caddy_config"} <= default_volumes
 
-          # Opt-in MCP changes only the orchestrator's environment, not topology.
-          mcp_model = model("mcp")
-          mcp = mcp_model["services"]
-          assert set(mcp) == set(services)
-          port(mcp, "chat-orchestrator", 8000, 8000)
-          assert "MCP_ENABLED" not in services["chat-orchestrator"]["environment"]
-          assert "MCP_API_KEY" not in services["chat-orchestrator"]["environment"]
-          for name, service in mcp.items():
-              if name == "chat-orchestrator":
-                  env = service["environment"].copy()
-                  assert env.pop("MCP_ENABLED") == "true"
-                  assert env.pop("MCP_API_KEY") == "compose-fixture-only-not-a-real-secret"
-                  assert {**service, "environment": env} == services[name]
-              else:
-                  assert service == services[name]
-          assert mcp_model["volumes"] == default["volumes"]
-          assert mcp_model["networks"] == default["networks"]
+          mcp = model("mcp")["services"]
+          assert set(mcp) == set(services) | {"prete-mcp"}
+          port(mcp, "prete-mcp", 8004, 8004)
+          assert "MCP_INTERNAL_KEY" not in services["prete-chat"]["environment"]
+          assert mcp["prete-chat"]["environment"]["MCP_INTERNAL_KEY"] == "compose-fixture-only-not-a-real-secret"
+          assert mcp["prete-mcp"]["environment"]["MCP_INTERNAL_KEY"] == "compose-fixture-only-not-a-real-secret"
+          assert "DATABASE_URL" not in mcp["prete-mcp"]["environment"]
+          assert not mcp["prete-mcp"].get("env_file")
+          assert "prete_chat.web:app_factory" in mcp["prete-chat"]["entrypoint"]
+          for name in set(services) - {"prete-chat"}:
+              assert mcp[name] == services[name], name
 
           dev_model = model("dev")
           assert dev_model["name"] == "pr10-compose-ci"
