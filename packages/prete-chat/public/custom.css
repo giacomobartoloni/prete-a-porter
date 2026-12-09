@@ -46,8 +46,8 @@ pre,
  *              rounded-2xl rounded-br-md px-[12px] py-3
  *   assistant  bg-bg-card border border-border text-text-primary
  *              rounded-2xl rounded-bl-md px-[12px] py-3
- * Both capped at max-w-[85%] sm:max-w-[70%] there; Chainlit already caps the
- * user bubble at 70%, the assistant bubble is capped here.
+ * Chainlit caps the user bubble at 70%. The assistant bubble has its own
+ * width limit to give long readings more room on desktop.
  *
  * Chainlit ships no `user-message` class (only `ai-message`), so the user
  * bubble is identified by the utility classes Chainlit itself gives it
@@ -76,7 +76,7 @@ div[class~='group'] > [class~='bg-accent'][class~='rounded-3xl'] {
   border: 1px solid hsl(var(--border));
   border-radius: 16px 16px 16px 6px;
   padding: 12px;
-  max-width: 70%;
+  max-width: 90%;
 }
 
 @media (max-width: 640px) {
