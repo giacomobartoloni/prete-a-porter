@@ -52,6 +52,7 @@ def evaluate(
     *,
     cutoff: int,
     retrieved_k: int,
+    measure_negative_returns: bool = True,
 ) -> dict[str, Any]:
     """Measure labeled coverage at a valid cutoff, not exhaustive relevance."""
     if not 0 < cutoff <= retrieved_k:
@@ -60,7 +61,7 @@ def evaluate(
     if case["judgment"] == "unjudged":
         return {"judgment": "unjudged"}
     if case["judgment"] == "negative":
-        return {"judgment": "negative", "returned_any": bool(candidates[:cutoff])}
+        return {"judgment": "negative", "returned_any": bool(candidates[:cutoff]) if measure_negative_returns else None}
     covered: set[Unit] = set()
     first_rank = None
     for rank, candidate in enumerate(candidates[:cutoff], 1):
@@ -90,7 +91,7 @@ def accepted_candidates(
     ]
 
 
-def summarize(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
+def summarize(rows: Iterable[dict[str, Any]], *, measure_negative_returns: bool = True) -> dict[str, Any]:
     """Keep unknown judgments and errors outside positive metric denominators."""
     rows = list(rows)
     positives = [row for row in rows if row.get("judgment") == "target"]
@@ -107,5 +108,5 @@ def summarize(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "labeled_mrr": (
             sum(row["reciprocal_rank"] for row in positives) / len(positives) if positives else None
         ),
-        "negative_returns": sum(row["returned_any"] for row in negatives),
+        "negative_returns": sum(row["returned_any"] for row in negatives) if measure_negative_returns else None,
     }

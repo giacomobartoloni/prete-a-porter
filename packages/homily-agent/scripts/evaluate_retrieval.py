@@ -6,11 +6,14 @@ import json
 import math
 import os
 import platform
+import shutil
 import subprocess
 import time
 from collections import Counter
+from contextlib import contextmanager
 from importlib.metadata import version
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import chromadb
@@ -46,6 +49,19 @@ def prepared_model() -> dict[str, str]:
     return hashes
 
 
+@contextmanager
+def isolated_collection(corpus_dir: Path, name: str):
+    """Open only a disposable copy of a quiescent input snapshot."""
+    with TemporaryDirectory(prefix="rag-evaluation-") as directory:
+        snapshot = Path(directory) / "corpus"
+        shutil.copytree(corpus_dir, snapshot)
+        client = chromadb.PersistentClient(
+            path=str(snapshot),
+            settings=Settings(anonymized_telemetry=False, migrations="validate"),
+        )
+        yield client.get_collection(name, embedding_function=None)
+
+
 def inventory(collection: Any) -> tuple[dict[str, Any], set]:
     """Fingerprint a quiescent corpus; never create or change a collection."""
     count = collection.count()
@@ -67,9 +83,9 @@ def inventory(collection: Any) -> tuple[dict[str, Any], set]:
     return {"count": count, "sources": dict(sources), "sha256": digest(records)}, units
 
 
-def load_cases(path: Path, capture_only: bool) -> list[dict[str, Any]]:
+def load_cases(dataset: bytes, capture_only: bool) -> list[dict[str, Any]]:
     """Require an explicit local review before scoring draft annotations."""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(dataset)
     if data["schema"] != 1 or (not capture_only and data.get("reviewed") is not True):
         raise ValueError("Review and freeze the dataset locally, or use --capture-only")
     cases = data["cases"]
@@ -107,7 +123,7 @@ def capture(collection: Any, encoder: Any, query: str, k: int) -> list[dict[str,
 def main() -> int:
     """Capture a baseline on a stopped-ingestion local corpus."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--corpus-dir", type=Path, default=Path("data/chroma_db"))
+    parser.add_argument("--corpus-dir", type=Path, required=True, help="Quiescent corpus snapshot")
     parser.add_argument("--collection", default="corpus")
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -119,10 +135,16 @@ def main() -> int:
         parser.error("Require a positive candidate depth and finite threshold")
     if args.output.exists() or not (args.corpus_dir / "chroma.sqlite3").is_file():
         parser.error("Require an existing corpus and a fresh output path")
-    cases = load_cases(args.dataset, args.capture_only)
+    if args.output.resolve().is_relative_to(args.corpus_dir.resolve()):
+        parser.error("Output must be outside the input corpus")
+    dataset = args.dataset.read_bytes()
+    cases = load_cases(dataset, args.capture_only)
     artifacts = prepared_model()
-    client = chromadb.PersistentClient(path=str(args.corpus_dir), settings=Settings(anonymized_telemetry=False))
-    collection = client.get_collection(args.collection, embedding_function=None)
+    with isolated_collection(args.corpus_dir, args.collection) as collection:
+        return run(args, collection, cases, hashlib.sha256(dataset).hexdigest(), artifacts)
+
+
+def run(args, collection, cases, dataset_sha256, artifacts) -> int:
     if (collection.metadata or {}).get("hnsw:space") != "cosine":
         raise ValueError("Expected a cosine collection")
     corpus, units = inventory(collection)
@@ -173,7 +195,7 @@ def main() -> int:
         "kind": "legacy_chroma_ann",
         "git_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "git_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()),
-        "dataset_sha256": hashlib.sha256(args.dataset.read_bytes()).hexdigest(),
+        "dataset_sha256": dataset_sha256,
         "capture_only": args.capture_only,
         "corpus": corpus,
         "model": "Chroma ONNX MiniLM",
@@ -191,7 +213,7 @@ def main() -> int:
         "notes": [
             "Metadata span coverage is nominal, not exhaustive relevance or generation grounding.",
             "Accepted results are a filtered subset of the same ANN candidates, without refill.",
-            "One warm query per case; stop ingestion and cache changes for the duration.",
+            "One warm query per case; use a quiescent snapshot and stable model cache.",
             "Unjudged cases are not negative cases; no nDCG without reviewed graded qrels.",
         ],
     }
