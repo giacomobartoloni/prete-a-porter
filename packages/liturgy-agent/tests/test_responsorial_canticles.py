@@ -82,7 +82,9 @@ def test_sunday_canticle_builds_complete_mass(readings, tmp_path):
         datetime(2026, 12, 13),
     )
     assert mass.psalm.text == readings[1]["text"]
-    assert mass.psalm.chorus == readings[1]["chorus"]
+    assert mass.psalm.type == "Psalm"
+    assert mass.psalm.reference == result["psalm"]["reference"]
+    assert mass.gospel.type == "Gospel"
     assert mass.second_reading.text == readings[2]["text"]
     assert mass.gospel.text == readings[3]["text"]
 
@@ -134,3 +136,9 @@ def test_weekday_canticle_without_second_reading(readings):
     assert "second_reading" not in result
     assert result["psalm"]["text"] == readings[1]["text"]
     assert result["gospel"]["text"] == readings[-1]["text"]
+
+
+def test_canticle_after_two_plain_readings_is_rejected(readings):
+    readings[1], readings[2] = readings[2], readings[1]
+    with pytest.raises(ScraperError, match="Ambiguous responsorial canticle"):
+        _parse(readings)

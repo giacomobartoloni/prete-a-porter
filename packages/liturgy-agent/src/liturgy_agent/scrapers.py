@@ -248,7 +248,7 @@ class EvangelizeScraper:
         if psalm_entry is None:
             candidates = [
                 (i, r) for i, r in enumerate(entries)
-                if r.get("book_type") in {"reading", "gospel"}
+                if r.get("book_type") in ("reading", "gospel")
                 and isinstance(r.get("chorus"), str)
                 and r["chorus"].strip()
             ]
@@ -256,7 +256,7 @@ class EvangelizeScraper:
                 raise ScraperError(f"Ambiguous responsorial canticle for {date_str}")
             if candidates:
                 index, canticle = candidates[0]
-                first_reading_present = any(
+                preceding_readings = sum(
                     r.get("book_type") == "reading" for r in entries[:index]
                 )
                 remaining_gospels = [
@@ -264,7 +264,7 @@ class EvangelizeScraper:
                     if i != index and r.get("book_type") == "gospel"
                 ]
                 if (
-                    not first_reading_present
+                    preceding_readings != 1
                     or len(remaining_gospels) != 1
                     or remaining_gospels[0] <= index
                 ):
