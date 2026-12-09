@@ -20,8 +20,16 @@ _ALIASES.update({
 # Some liturgical sources abbreviate Genesis as Gn; our index uses Gn for Jonah.
 # Require the unambiguous full name or Gen rather than guess the intended book.
 _ALIASES.pop("gn")
-_BIBLE = re.compile(r"(.+?)\s+([0-9]{1,6})\s*[:,]\s*([0-9]{1,6})(?:\s*[-–—]\s*([0-9]{1,6}))?")
+_VERSE_SPAN = r"([0-9]{1,6})\s*[:,]\s*([0-9]{1,6})(?:\s*[-–—]\s*([0-9]{1,6}))?"
+_BIBLE = re.compile(r"(.+?)\s+" + _VERSE_SPAN)
 _CCC = re.compile(r"(?:CCC|Catechismo)\s*§?\s*([0-9]{1,6})", re.IGNORECASE)
+_BOOK_NAMES = "|".join(re.escape(name) for name in sorted(_ALIASES, key=lambda name: (-len(name), name)))
+# Reject a supported prefix of an unsupported range, list or suffixed verse.
+_INLINE_REFERENCE = re.compile(
+    rf"(?<!\w)(?:{_CCC.pattern}|(?:{_BOOK_NAMES})\s+{_VERSE_SPAN})"
+    r"(?![\w/]|\s*[-–—]|\s*[,.:;]\s*[0-9])",
+    re.IGNORECASE,
+)
 _MAX_REFERENCES = 8
 _MAX_ITEMS = 32
 _BIBLE_LOOKUP_LIMIT = 32
@@ -81,21 +89,28 @@ def parse_reference(text: str) -> Reference | None:
     return None
 
 
-def extract_references(values: Iterable[str]) -> tuple[Reference, ...]:
-    """Accept whole preference items or explicit parenthesized locators."""
-    found: dict[Reference, None] = {}
+def extract_references(
+    values: Iterable[str], *, instructions: str | None = None,
+) -> tuple[Reference, ...]:
+    """Prioritize structured locators; optionally discover explicit prose mentions.
+
+    A mention is retrieval evidence, not proof of affirmative user intent.
+    """
+    candidates: list[str] = []
     for value in islice(values, _MAX_ITEMS):
-        if len(value) > 1024:
-            continue
-        direct = parse_reference(value)
-        candidates = [direct] if direct else [
-            parse_reference(part) for part in re.findall(r"\(([^()]*)\)", value)
-        ]
-        for reference in candidates:
-            if reference is not None:
-                found[reference] = None
-                if len(found) == _MAX_REFERENCES:
-                    return tuple(found)
+        if len(value) <= 1024:
+            candidates.append(value)
+            candidates.extend(re.findall(r"\(([^()]*)\)", value))
+    if instructions and len(instructions) <= 4000:
+        candidates.extend(match.group() for match in _INLINE_REFERENCE.finditer(" ".join(instructions.split())))
+
+    found: dict[Reference, None] = {}
+    for candidate in candidates:
+        reference = parse_reference(candidate)
+        if reference is not None:
+            found[reference] = None
+            if len(found) == _MAX_REFERENCES:
+                break
     return tuple(found)
 
 

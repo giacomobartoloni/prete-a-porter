@@ -643,3 +643,65 @@ async def test_no_sentence_compression_retains_structurally_valid_attribution():
     )
     assert len(model.requests) == 2
     assert sources == ["CCC §2447"]
+
+@pytest.mark.parametrize(
+    "draft,themes,instructions,expected",
+    [
+        (
+            None,
+            ["ritorno a Dio", "preghiera di conversione", "Avvento come cammino di ritorno"],
+            "Utilizzare come parabola Lc 15,11-32 (il figlio prodigo) "
+            "e come fonte teologica il CCC §2629 (la preghiera come ritorno a Dio).",
+            2629,
+        ),
+        ("Bozza precedente", [], "Elimina il riferimento al CCC §2629.", None),
+        ("Bozza precedente", ["CCC §2631"], "Sostituisci CCC §2629 con CCC §2631.", 2631),
+        ("Bozza precedente", ["CCC §2629"], "Rendi il testo più semplice.", 2629),
+    ],
+)
+@pytest.mark.asyncio
+async def test_instruction_reference_fallback_is_generation_only(draft, themes, instructions, expected):
+    from homily_agent.rag.retrieval import MetadataFilter
+
+    class CanonicalCorpus:
+        def lookup(self, filters, *, limit):
+            if MetadataFilter("source", "eq", "Bible") in filters:
+                assert limit == 32
+                return [
+                    RetrievedDocument("first", "Bible", None, {
+                        "source": "Bible", "abbreviation": "Lc", "chapter": 15,
+                        "verse_start": 1, "verse_end": 17,
+                    }, "a"),
+                    RetrievedDocument("second", "Bible", None, {
+                        "source": "Bible", "abbreviation": "Lc", "chapter": 15,
+                        "verse_start": 16, "verse_end": 32,
+                    }, "b"),
+                ]
+            assert expected is not None
+            assert filters == [
+                MetadataFilter("source", "eq", "CCC"),
+                MetadataFilter("paragraph_num", "eq", expected),
+            ]
+            assert limit == 5
+            return [RetrievedDocument(
+                "paragraph", "CCC", None, {"source": "CCC", "paragraph_num": expected}, f"ccc_{expected}"
+            )]
+
+        def retrieve(self, query):
+            return []
+
+    model = Model(response(300))
+    await HomilyGenerator(CanonicalCorpus(), llm=model).generate(
+        readings(), "mass", UserPreferences(
+            target_audience="youth", target_word_count=300, parables=["Lc 15,11-32"],
+            themes=themes, instructions=instructions,
+        ), existing_draft=draft,
+    )
+    request = json.loads(model.requests[0][-1].content)
+    labels = ["Bible Lc 15,1-17", "Bible Lc 15,16-32"]
+    if expected is not None:
+        labels.append(f"CCC §{expected}")
+    assert [source["source"] for source in request["sources"]] == labels
+    assert request["preferences"]["instructions"] == instructions
+    assert len(model.requests) == 1
+

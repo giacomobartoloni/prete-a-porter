@@ -123,3 +123,34 @@ def test_resolver_propagates_overflow_without_claiming_missing():
 
     with pytest.raises(LookupLimitExceeded):
         resolve_reference(Store(), CatechismReference(263))
+
+def test_inline_references_reuse_the_canonical_grammar_and_deduplicate():
+    assert extract_references(
+        ["Lc 15,11-32"],
+        instructions="Utilizzare Luca 15:11–32 e il CCC §2629 (la preghiera).",
+    ) == (BibleReference("Lc", 15, 11, 32), CatechismReference(2629))
+    assert extract_references(
+        [], instructions="Parabola: Lc 15,11-32. Fonte: Catechismo 2629."
+    ) == (BibleReference("Lc", 15, 11, 32), CatechismReference(2629))
+    assert extract_references(
+        [], instructions="Vedi 1Gv 3,1 e Giona 1,1."
+    ) == (BibleReference("1Gv", 3, 1, 1), BibleReference("Gn", 1, 1, 1))
+
+
+@pytest.mark.parametrize(
+    "locator",
+    ["Gn 1,1", "Lc 15", "Lc 15,0", "Lc 15,32-11", "Lc 15,1-16,3",
+     "Lc 15,1.3", "Lc 15,1a", "Lc 15,1-", "CCC 1-3", "CCC 0", "CCC 2629a", "XCCC 263"],
+)
+def test_inline_references_do_not_guess_unsupported_prefixes(locator):
+    assert extract_references([], instructions=f"Considera {locator}.") == ()
+
+
+def test_inline_references_share_the_existing_budget():
+    structured = [f"CCC {n}" for n in range(1, 8)]
+    assert extract_references(
+        structured, instructions="CCC 1 e CCC 2629 e CCC 2631."
+    ) == tuple(CatechismReference(n) for n in [*range(1, 8), 2629])
+    assert extract_references([], instructions="x" * 4000 + " CCC 2629") == ()
+    assert extract_references([], instructions="x" * 1500 + " CCC 2629.") == (CatechismReference(2629),)
+

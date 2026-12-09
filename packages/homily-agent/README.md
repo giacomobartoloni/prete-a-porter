@@ -234,7 +234,16 @@ overlapping stored ranges by metadata, without computing an embedding, then
 adds semantic results independently. No new A2A operation or ingestion is
 required. Unsupported, ambiguous (including bare `Gn`), chapter-only or
 discontinuous locators are not guessed. References are bounded to eight
-distinct locators from the first 32 preference items.
+distinct locators from the first 32 preference items. For new generation,
+explicit supported locators embedded in the existing `instructions` field
+also supply candidates, after structured preferences, within the same
+eight-locator budget and the 4000-character instruction limit. The strict
+locator parser remains the final validator. Prose mentions are retrieval
+candidates, not assertions that the user requests or permits their use;
+generation instructions still govern composition. In refinement, only the
+structured preferences are used for exact lookup: revision prose may name a
+source to remove. No natural-language exclusion parser or automatic source
+persistence is introduced.
 
 Legacy chunk metadata establishes nominal span coverage, not individual verse
 boundaries. Canonical labels describe the actual stored ranges. Complete
