@@ -131,7 +131,11 @@ class HomilyGenerator:
         query = " ".join(
             [occasion, liturgical_data.gospel.text[:1200], *(preferences.themes or []), *(preferences.parables or [])]
         )
-        references = extract_references([*(preferences.parables or []), *(preferences.themes or [])])
+        references = extract_references(
+            [*(preferences.parables or []), *(preferences.themes or [])],
+            # Revision instructions may name a source to remove, not to recover.
+            instructions=preferences.instructions if existing_draft is None else None,
+        )
         request = {
             "operation": "refine" if existing_draft is not None else "generate",
             "readings": liturgical_data.model_dump(),
