@@ -67,6 +67,14 @@ The OpenWebUI, LibreChat, and legacy Next.js clients are local development or
 rollback options, activated by the `dev` profile (LibreChat also needs its
 overlay); their accounts and history are not migrated into Chainlit.
 
+**Experimental MCP adapter.** `packages/prete-mcp` is an optional local-only
+Streamable HTTP server (SDK 2.3.0) importing chat-core directly. It is not part
+of the legacy orchestrator. `prete-chat` owns personal API keys in PostgreSQL,
+validates them for MCP, and shares its existing per-account quota; the stock
+Chainlit 2.12.0 runtime remains on SDK 1.x. The local overlay preserves loopback
+bindings and denies public management/internal routes. See [ADR-013](docs/adr/0013-account-owned-mcp-adapter.md)
+and [adapter README](packages/prete-mcp/README.md). No public MCP/OAuth release.
+
 ### Quality Goals
 
 | Priority | Goal | Target | Verification |

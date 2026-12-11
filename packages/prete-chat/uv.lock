@@ -2753,9 +2753,11 @@ dependencies = [
     { name = "bcrypt" },
     { name = "chainlit" },
     { name = "chat-core" },
+    { name = "fastapi" },
     { name = "greenlet" },
     { name = "prete-agent-support" },
     { name = "sqlalchemy" },
+    { name = "uvicorn" },
 ]
 
 [package.optional-dependencies]
@@ -2771,12 +2773,14 @@ requires-dist = [
     { name = "bcrypt", specifier = ">=4.1" },
     { name = "chainlit", specifier = "==2.12.0" },
     { name = "chat-core", editable = "../chat-core" },
+    { name = "fastapi", specifier = ">=0.109.0" },
     { name = "greenlet", specifier = ">=3.0" },
     { name = "prete-agent-support", editable = "../prete-agent-support" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.1.0" },
     { name = "sqlalchemy", specifier = ">=2.0" },
+    { name = "uvicorn", specifier = ">=0.27.0" },
 ]
 provides-extras = ["dev"]
 

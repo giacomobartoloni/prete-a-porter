@@ -78,3 +78,20 @@ CREATE TABLE IF NOT EXISTS "feedbacks" (
     "comment" TEXT,
     FOREIGN KEY ("threadId") REFERENCES "threads"("id") ON DELETE CASCADE
 );
+
+-- Optional personal MCP credentials. Safe to reapply to existing databases.
+-- A key's plaintext is shown once; only its SHA-256 digest is persisted.
+CREATE TABLE IF NOT EXISTS mcp_api_keys (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    slot SMALLINT NOT NULL CHECK (slot BETWEEN 1 AND 5),
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+    key_prefix TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE CHECK (key_hash ~ '^[a-f0-9]{64}$'),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    last_used_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mcp_api_keys_active_slot
+    ON mcp_api_keys (user_id, slot) WHERE revoked_at IS NULL;

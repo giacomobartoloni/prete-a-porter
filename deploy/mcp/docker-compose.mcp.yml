@@ -1,0 +1,40 @@
+# Trusted local experiment only; never combine with public MCP routing.
+services:
+  prete-chat:
+    entrypoint: ["uv", "run", "--frozen", "uvicorn", "prete_chat.web:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      MCP_INTERNAL_KEY: ${MCP_INTERNAL_KEY:?Export a separate local service secret}
+  prete-mcp:
+    profiles: ["mcp"]
+    image: ghcr.io/giacomobartoloni/prete-a-porter-prete-mcp:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: packages/prete-mcp/Dockerfile
+    ports:
+      - "127.0.0.1:8004:8004"
+    environment:
+      MCP_INTERNAL_KEY: ${MCP_INTERNAL_KEY:?Export a separate local service secret}
+      MCP_AUTH_URL: http://prete-chat:8000
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL_NAME: ${ANTHROPIC_MODEL_NAME:-claude-3-5-sonnet-20241022}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GOOGLE_MODEL_NAME: ${GOOGLE_MODEL_NAME:-gemini-flash-lite-latest}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL_NAME: ${OPENAI_MODEL_NAME:-gpt-4-turbo-preview}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      A2A_LITURGY_URL: http://liturgy-agent:8001
+      A2A_HOMILY_URL: http://homily-agent:8002
+      A2A_BASIC_AUTH_USERNAME: ${A2A_BASIC_AUTH_USERNAME:?required}
+      A2A_BASIC_AUTH_PASSWORD: ${A2A_BASIC_AUTH_PASSWORD:?required}
+      HOMILY_REQUEST_TIMEOUT_SECONDS: ${HOMILY_REQUEST_TIMEOUT_SECONDS:-110}
+      CHAT_REQUEST_TIMEOUT_SECONDS: ${CHAT_REQUEST_TIMEOUT_SECONDS:-180}
+      TEST_MODE: ${TEST_MODE:-false}
+    depends_on:
+      prete-chat:
+        condition: service_healthy
+      liturgy-agent:
+        condition: service_healthy
+      homily-agent:
+        condition: service_healthy
+    networks:
+      - preteaporter-network

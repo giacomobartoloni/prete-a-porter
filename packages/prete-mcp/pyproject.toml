@@ -1,0 +1,39 @@
+[project]
+name = "prete-mcp"
+version = "0.1.0"
+description = "Local MCP Streamable HTTP adapter for chat-core"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "chat-core",
+    "prete-agent-support",
+    "mcp==2.3.0",
+    "httpx>=0.28.1",
+    "pydantic>=2.0.0",
+    "starlette>=0.40",
+    "uvicorn>=0.27.0",
+]
+
+[tool.uv.sources]
+chat-core = { path = "../chat-core", editable = true }
+prete-agent-support = { path = "../prete-agent-support", editable = true }
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=4.1.0",
+]
+
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["--strict-markers", "--strict-config"]

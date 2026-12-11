@@ -66,6 +66,12 @@ jobs:
         working-directory: packages/prete-chat
         run: uv run --locked pytest tests/test_auth_postgres_integration.py::TestPasswordHashServerSide -v --junit-xml=postgres-auth-results.xml
 
+      - name: Run MCP key lifecycle against Postgres
+        working-directory: packages/prete-chat
+        env:
+          MCP_POSTGRES_TEST: "true"
+        run: uv run --locked pytest tests/test_api_keys_postgres.py -v
+
       - name: Start Chainlit
         working-directory: packages/prete-chat
         run: |
@@ -85,6 +91,42 @@ jobs:
         working-directory: packages/prete-chat
         run: uv run --locked pytest tests/test_auth_postgres_integration.py::TestChainlitHttpUserEndpoint -v --junit-xml=postgres-http-results.xml
 
+      - name: Start optional mounted Chainlit on a separate port
+        working-directory: packages/prete-chat
+        env:
+          MCP_INTERNAL_KEY: fixture-service-secret-not-for-production
+          CHAINLIT_URL: http://127.0.0.1:8003
+          RATE_LIMIT_MESSAGES_PER_HOUR: "2"
+          RATE_LIMIT_DB_PATH: /tmp/prete-chat-mcp-rate.db
+        run: |
+          uv run --locked uvicorn prete_chat.web:app_factory --factory --host 127.0.0.1 --port 8003 &
+          echo "MCP_CHAT_PID=$!" >> $GITHUB_ENV
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8003/health >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+
+      - name: Test mounted UI and personal credentials
+        working-directory: packages/prete-chat
+        env:
+          MCP_HTTP_TEST: "true"
+          MCP_INTERNAL_KEY: fixture-service-secret-not-for-production
+          PRETE_CHAT_URL: http://127.0.0.1:8003
+        run: uv run --locked pytest tests/test_mcp_mounted_http.py -v
+
+      - name: Provision isolated cross-adapter fixture account
+        working-directory: packages/prete-chat
+        run: uv run --locked python scripts/create_user.py --email cross-mcp@example.test --name "Cross MCP Fixture" --password fixture-only-password
+
+      - name: Exercise actual MCP SDK against mounted credential authority
+        working-directory: packages/prete-mcp
+        env:
+          MCP_CROSS_TEST: "true"
+          MCP_INTERNAL_KEY: fixture-service-secret-not-for-production
+          PRETE_CHAT_URL: http://127.0.0.1:8003
+        run: uv run --locked --extra dev pytest tests/test_account_integration.py -v
+
       - name: Upload test results
         uses: actions/upload-artifact@v4
         if: always()
@@ -96,6 +138,7 @@ jobs:
       - name: Stop Chainlit
         if: always()
         run: |
+          if [ -n "$MCP_CHAT_PID" ]; then kill "$MCP_CHAT_PID" 2>/dev/null || true; fi
           if [ -n "$CHAINLIT_PID" ]; then
             kill $CHAINLIT_PID 2>/dev/null || true
           fi

@@ -10,6 +10,7 @@ on:
       - "packages/homily-agent/**"
       - "packages/liturgy-agent/**"
       - "packages/prete-chat/**"
+      - "packages/prete-mcp/**"
       - "contracts/**"
       - "docker-compose.yml"
       - "deploy/**"
@@ -42,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        directory: [packages/prete-agent-support, packages/chat-core, packages/chat-orchestrator, packages/liturgy-agent, packages/homily-agent, packages/prete-chat, contracts]
+        directory: [packages/prete-agent-support, packages/chat-core, packages/chat-orchestrator, packages/liturgy-agent, packages/homily-agent, packages/prete-chat, packages/prete-mcp, contracts]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -71,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [chat-orchestrator, liturgy-agent, homily-agent, prete-chat]
+        package: [chat-orchestrator, liturgy-agent, homily-agent, prete-chat, prete-mcp]
     steps:
       - uses: actions/checkout@v4
       - name: Build affected image (no publish)
@@ -80,11 +81,13 @@ jobs:
         run: |
           docker run --rm --entrypoint uv prete-ci:${{ matrix.package }} run --frozen python -c "import prete_agent_support, a2a; import importlib.util; assert importlib.util.find_spec('a2a_protocol') is None"
       - name: Verify conversational runtime isolation
-        if: matrix.package == 'prete-chat' || matrix.package == 'chat-orchestrator'
+        if: matrix.package == 'prete-chat' || matrix.package == 'chat-orchestrator' || matrix.package == 'prete-mcp'
         run: |
           docker run --rm --entrypoint uv prete-ci:${{ matrix.package }} run --frozen python -c "from chat_core.application import run_chat, stream_chat; assert callable(run_chat) and callable(stream_chat)"
           if [ "${{ matrix.package }}" = "prete-chat" ]; then
             docker run --rm --entrypoint uv prete-ci:prete-chat run --frozen python -c "import importlib.util; assert importlib.util.find_spec('chat_orchestrator') is None"
+          elif [ "${{ matrix.package }}" = "prete-mcp" ]; then
+            docker run --rm --entrypoint uv prete-ci:prete-mcp run --frozen python -c "import importlib.util; assert importlib.util.find_spec('prete_chat') is None and importlib.util.find_spec('chat_orchestrator') is None"
           else
             docker run --rm --entrypoint uv prete-ci:chat-orchestrator run --frozen python -c "import importlib.util; assert importlib.util.find_spec('prete_chat') is None"
           fi

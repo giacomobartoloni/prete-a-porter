@@ -4,5 +4,7 @@
 # available on localhost:8000 for the optional local development frontend.
 
 chat.prete-a-porter.dev {
+	@local_mcp path /account/api-keys* /internal/mcp*
+	respond @local_mcp 404
 	reverse_proxy prete-chat:8000
 }
